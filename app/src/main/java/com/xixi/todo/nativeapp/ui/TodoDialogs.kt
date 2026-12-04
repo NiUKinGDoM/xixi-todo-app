@@ -397,21 +397,6 @@ fun SettingsDialog(
             }
             }
             Spacer(Modifier.height(20.dp))
-            // ★交互分区：只留通知权限入口（震动默认开，用户要求不展示开关）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("交互", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(10.dp))
-            // 通知权限：仅当未授权时显示（用户首次拒绝后从这里恢复）
-            if (!com.xixi.todo.nativeapp.data.ReminderScheduler.hasPermission(ctx)) {
-                Spacer(Modifier.height(8.dp))
-                GlassButton("开启通知权限（到点提醒需要）", onClick = onNotifyPermission)
-            }
-            Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(3.dp).height(14.dp)
                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))

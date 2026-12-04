@@ -11,6 +11,12 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.8", "2026-12-04",
+            fixed = listOf("胶囊变长方形：shape 改超大圆角真胶囊，回退 76dp 加高",
+                           "拖动折射只覆盖上半：镜像层 blur 恢复官方 8dp 常驻")),
+        VersionNote("v1.0.3.7", "2026-12-04",
+            fixed = listOf("拖动折射只覆盖上半部分：底栏加高到 76dp，lens 高度放大到 20dp"),
+            optimized = listOf("设置页删掉整个交互分区")),
         VersionNote("v1.0.3.6", "2026-12-04",
             fixed = listOf("胶囊不居中：宽度改占满一格(tabWidth)", "胶囊下方横线：镜像层 y 与胶囊对齐"),
             optimized = listOf("设置页去掉震动反馈开关，默认震动")),

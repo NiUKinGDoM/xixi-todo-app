@@ -373,8 +373,8 @@ fun BottomBar(
     val pageBd = bd ?: rememberLayerBackdrop()
     val combinedBd = rememberCombinedBackdrop(pageBd, tabsBackdrop)
 
-    // ★照官方 LiquidBottomTabs：条高 64dp、四周 padding 4dp ⇒ 胶囊 56dp 高。
-    //   之前 62dp/pad6 是自造尺寸，和官方 lens(10,14)/(24,24) 的折射量级不匹配。
+    // ★官方 LiquidBottomTabs 尺寸：条高 64dp、pad 4dp ⇒ 胶囊 56dp。
+    //   2026-12-04 曾加到 76dp，但胶囊用固定圆角 26dp ⇒ 变成长方形，已回退。
     val barHeight = 64.dp
     val pad = 4.dp
 
@@ -464,13 +464,15 @@ fun BottomBar(
                     //   backdrop，胶囊采样到的是歪的字。官方是 lens(... * pressProgress)，
                     //   静止 p=0 完全不折射。同 TopBar 用 try 兜住 RenderEffect 异常。
                     val p = pressProgress
-                    if (p > 0.01f) {
-                        try {
-                            vibrancy()
-                            blur(2f.dp.toPx() * p)
-                            lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)
-                        } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
-                    }
+                    try {
+                        vibrancy()
+                        // ★官方镜像层 blur 8dp 是**常驻**的（不受 progress 控制）。
+                        //   它把图标文字扩散到整个镜像层高度，胶囊采样时才有完整字形可折射。
+                        //   之前 2dp*p 太小 ⇒ 折射只看到图标上半，文字没参与。
+                        //   ★这是隐藏层(alpha=0)，blur 不会糊可见文字。
+                        blur(8f.dp.toPx())
+                        if (p > 0.01f) lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)
+                    } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
                 }
             }
             // ★低版本/软件渲染直接跳过整层，只留可见图标（不闪退）
@@ -654,7 +656,9 @@ fun BottomBar(
                 //   liquidGlassSurface 的 refract 是固定值做不到 progress 驱动，这里用底层 API。
                 .drawBackdrop(
                     backdrop = combinedBd,
-                    shape = { androidx.compose.foundation.shape.RoundedCornerShape(26.dp) },
+                    // ★官方用 Capsule()；这里没 kyant-shapes 依赖，用超大圆角 50dp
+                    //   自动钳制成完美胶囊（半径 ≥ 高度一半）。26dp 在高胶囊上就是长方形。
+                    shape = { androidx.compose.foundation.shape.RoundedCornerShape(50.dp) },
                     effects = {
                         // ★静止也要有液态玻璃质感：固定 vibrancy + 模糊（只对这一个胶囊生效）
                         //   之前把 effects 全绑 pressProgress，静止时三层全关 ⇒ 直接透到页面，很丑。

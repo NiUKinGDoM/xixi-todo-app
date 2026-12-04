@@ -66,7 +66,7 @@ check("镜像层用官方尺寸（fillMaxWidth + height + padding）",
 # ── 3. 镜像层 lens 必须按 pressProgress ────────────────────
 # 事故 2026-12-04：恒定 lens(10dp,10dp) 静止时也在扭曲图标。
 # 镜像层的 lens 在 mirrorEffects 块里（第 468 行附近），用宽松匹配抓 "* p"
-mirror_lens_ok = bool(re.search(r"lens\(10f\.dp\.toPx\(\) \* p", chrome))
+mirror_lens_ok = bool(re.search(r"lens\(\d+f\.dp\.toPx\(\) \* p,", chrome))
 check("镜像层 lens 乘 pressProgress",
       mirror_lens_ok,
       "lens 未乘 progress（静止也会扭曲图标）" if not mirror_lens_ok else "")
@@ -84,8 +84,14 @@ check("镜像层 y 与胶囊对齐（无横线）",
       "padPx.roundToInt()" in chrome and ".offset { IntOffset(0, padPx.roundToInt()) }" in chrome,
       "镜像层 y=0 与胶囊 y=padPx 错位 ⇒ 底部露横线")
 
-check("底栏官方尺寸 64dp/pad4",
+check("底栏官方 64dp/pad4",
       "val barHeight = 64.dp" in chrome and "val pad = 4.dp" in chrome)
+check("胶囊 shape 为真正胶囊（圆角50dp）",
+      "RoundedCornerShape(50.dp)" in chrome,
+      "固定圆角 26dp 在高胶囊上会变长方形")
+check("镜像层 blur 官方 8dp（常驻）",
+      "blur(8f.dp.toPx())" in chrome,
+      "blur 太小 ⇒ 折射只覆盖上半部分")
 check("镜像层与图标层同 padding",
       chrome.count(".padding(horizontal = pad)") >= 2,
       "镜像层/图标层缺 padding(horizontal=pad)")
