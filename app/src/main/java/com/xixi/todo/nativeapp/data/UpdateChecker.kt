@@ -29,11 +29,11 @@ object UpdateChecker {
     )
 
     private val sources = listOf(
-        "https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo/main/version-android.json",
-        "https://ghfast.top/https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo/main/version-android.json",
-        "https://cdn.jsdelivr.net/gh/NiUKinGDoM/xixi-todo@main/version-android.json",
+        "https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json",
+        "https://ghfast.top/https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json",
+        "https://cdn.jsdelivr.net/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json",
         // ★国内直连最快（实测 715ms，jsDelivr 在国内有节点），放前面
-        "https://fastly.jsdelivr.net/gh/NiUKinGDoM/xixi-todo@main/version-android.json"
+        "https://fastly.jsdelivr.net/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json"
     )
 
     private fun client() = OkHttpClient.Builder()
@@ -47,7 +47,7 @@ object UpdateChecker {
      */
     fun downloadMirrors(official: String): List<Pair<String, String>> {
         val direct = official.ifBlank {
-            "https://github.com/NiUKinGDoM/xixi-todo/releases/latest/download/xixi-todo-android.apk"
+            "https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest/download/xixi-todo-android.apk"
         }
         return listOf(
             "高速下载" to "https://gh-proxy.com/$direct",
@@ -83,7 +83,7 @@ object UpdateChecker {
                     Update(
                         version = ver,
                         notes = o.optString("notes", ""),
-                        apk = o.optString("apk", "https://github.com/NiUKinGDoM/xixi-todo/releases/latest/download/xixi-todo-android.apk"),
+                        apk = o.optString("apk", "https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest/download/xixi-todo-android.apk"),
                         code = o.optInt("versionCode", 0)
                     )
                 } catch (t: Throwable) {
