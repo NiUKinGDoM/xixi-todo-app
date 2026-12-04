@@ -59,6 +59,26 @@ check("胶囊采样 combined（页面 + 镜像）",
       "rememberCombinedBackdrop(" in bar_body and "backdrop = pillBd" in bar_body,
       "胶囊还在采样纯页面 ⇒ 图标不进胶囊")
 
+# ══ 胶囊必须采样「底栏玻璃本体」（2026-12-04 用户报的坑）══════════
+# 症状：「胶囊透过按钮透过了底栏，直接就透明过去了，按钮下的底栏 liquid 效果没了」
+# 根因：胶囊只采样裸页面 ⇒ 它盖住的那一格等于在玻璃上凿了个洞，
+#       洞里的画面没弯折、没膜、没边光，跟旁边那条玻璃完全接不上。
+# 正确姿势：底栏玻璃 export 一份 barBd，胶囊用 combined(page, bar, tabs) 三层。
+check("底栏玻璃导出 barBd 供胶囊采样（exported = barBd）",
+      "exported = barBd" in bar_body,
+      "没导出 ⇒ 胶囊采不到玻璃，选中格会像挖了个洞")
+
+check("胶囊采样三层 combined（page + bar + tabs）",
+      bool(re.search(r"rememberCombinedBackdrop\(\s*pageBd\s*,\s*barBd\s*,\s*tabsBd\s*\)", bar_body)),
+      "缺 barBd ⇒ 胶囊内部没有底栏玻璃，跟旁边断层")
+
+# ★血泪：layerBackdrop 套在 drawBackdrop 外面录到的是空图层（drawBackdrop 自带离屏），
+#   表现就是"改了跟没改一样"。必须走库自己的 exported 通道。
+check("不许用 layerBackdrop(barBd) 套玻璃本体",
+      not any(".layerBackdrop(barBd)" in ln for ln in bar_body.splitlines()
+              if not ln.lstrip().startswith("//")),
+      "drawBackdrop 外层套 layerBackdrop 录不到内容 ⇒ 白改")
+
 # ★几何一致：镜像层与可见层必须都从同一条 Modifier 前缀开始
 same_prefix = bar_body.count("Modifier.fillMaxSize().padding(pad)")
 check("镜像层与可见层几何同源（两处都用 fillMaxSize().padding(pad)）",

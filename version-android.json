@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.3.10",
-  "version": "1.0.3.10",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.3.10/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.3.10/xixi-todo-android.apk",
-  "notes": "【新增】\n- 胶囊里能看到被折射的图标和文字：图标文字真的在玻璃里面，被采样、被放大\n\n【修复】\n- 胶囊折射只覆盖上半部分：镜像层与可见层改成共用同一条 Modifier 链，几何不再错位\n- 胶囊下方多出一行横线、图标被胶囊盖住：同源于镜像层错位，一并消除\n\n【优化】\n- 胶囊里的图标文字放大 15%，一眼看得出「在玻璃里面」的放大量感\n- 折射只弯胶囊边缘一圈，图标文字保持清晰：不糊字、不镶彩边、不撕裂",
-  "published": "2026-12-04T19:40:00",
-  "versionCode": 43,
+  "tag": "v1.0.4.0",
+  "version": "1.0.4.0",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.0/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.0/xixi-todo-android.apk",
+  "notes": "【修复】\n- 选中胶囊像在底栏上挖了个洞、直接透到页面：胶囊的采样源补上底栏玻璃本体，洞里的画面跟旁边那条玻璃接上了\n- 卡片滚到底栏下面时胶囊那一格折射断层：现在胶囊内外是同一张画面，不再突然变干净\n\n【优化】\n- 底栏玻璃把自己的合成结果导出给胶囊采样，拖拽切换时玻璃跟着走、不错位\n- 巡检脚本补 3 条底栏规则（导出 barBd / 三层 combined / 禁止 layerBackdrop 套壳），防止这个坑再犯",
+  "published": "2026-12-04T20:35:00",
+  "versionCode": 44,
   "date": "2026-12-04"
 }

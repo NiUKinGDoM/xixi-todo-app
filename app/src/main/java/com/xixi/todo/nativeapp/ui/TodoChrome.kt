@@ -430,12 +430,24 @@ fun BottomBar(
     val hapticView = LocalView.current
     val scope = rememberCoroutineScope()
 
-    // ★胶囊的采样源 = 页面 + 镜像图标。
-    //   镜像层（③）把图标录进 tabsBd，胶囊（④）用 combined 就能"看见"图标，
-    //   于是折射出来的画面里带图标和文字 —— 这是整个液态胶囊的核心。
+    // ★胶囊的采样源 = 页面（打底）+ 底栏玻璃本体 + 镜像图标。
+    //
+    //   ① pageBd 在最底下：它铺满全屏，胶囊往外采样时不会采到"空气"。
+    //   ② barBd 是**底栏玻璃画完之后的整块结果**（含 22dp 折射、白膜、内壁反光）。
+    //      不叠它就会出用户 2026-12-04 报的那个 bug：
+    //      「胶囊透过按钮直接透到底栏外面去了，按钮下的底栏 liquid 效果没了」——
+    //      因为胶囊整块盖在底栏上，自己却只采样裸页面，等于在玻璃上凿了个洞，
+    //      洞里的画面没弯折、没膜、没边光，跟旁边那条玻璃完全接不上。
+    //      叠上 barBd 之后，胶囊内部 = 底栏玻璃在这一格的样子，再把图标盖上去。
+    //   ③ tabsBd 镜像图标放最后，压在玻璃之上。
+    //
+    //   ★顺序必须是 page → bar → tabs：combined 是按序往上叠的，
+    //     bar 在底栏矩形内是不透明像素（能盖住 page），越界那圈是透明（露出 page），
+    //     所以胶囊边缘往外多采的那 14dp 不会出现黑边/空边。
     val tabsBd = rememberLayerBackdrop()
+    val barBd = rememberLayerBackdrop()
     val pageBd = bd ?: remember { emptyBackdrop() }
-    val pillBd = rememberCombinedBackdrop(pageBd, tabsBd)
+    val pillBd = rememberCombinedBackdrop(pageBd, barBd, tabsBd)
 
     // ★官方 LiquidBottomTabs 尺寸：条高 64dp、pad 4dp ⇒ 胶囊 56dp（圆角 28 = 真胶囊）
     val barHeight = 64.dp
@@ -500,13 +512,20 @@ fun BottomBar(
                 androidx.compose.animation.core.EaseOut.transform(kotlin.math.abs(panelFraction))
 
             // ① 玻璃本体（唯一离屏层；它自己不动，所以不会留残影）
-            Box(Modifier.fillMaxSize().graphicsLayer { translationX = panelOffset }
+            //   ★exported = barBd：让这块玻璃把自己的合成结果导出一份给胶囊采样。
+            //     必须走库的 exported 通道，不能在外面套 .layerBackdrop(barBd)。
+            //     实测（2026-12-04）：layerBackdrop 套在 drawBackdrop 外面录到的是空图层
+            //     （drawBackdrop 自己就有一层离屏，录不进外层 GraphicsLayer），
+            //     胶囊采样结果跟不带 barBd 一模一样 —— 就是用户看到的"挖洞"。
+            Box(Modifier.fillMaxSize()
+                .graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
                     backdrop = bd, corner = 26, refract = 22f, depth = true,
                     frost = if (dark) 0.08f else 0.06f, veilAlpha = 0f,
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
                     tintAlpha = 0.015f, topHighlight = true,
-                    showShadow = false, edgeWidth = 0.42f
+                    showShadow = false, edgeWidth = 0.42f,
+                    exported = barBd
                 ))
 
             // 按压进度：连续值，胶囊据此平滑鼓起

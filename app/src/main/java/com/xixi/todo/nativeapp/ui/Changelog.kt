@@ -11,6 +11,11 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.4.0", "2026-12-04",
+            fixed = listOf("选中胶囊像在底栏上挖了个洞、直接透到页面：胶囊的采样源补上底栏玻璃本体，洞里的画面跟旁边那条玻璃接上了",
+                           "卡片滚到底栏下面时胶囊那一格折射断层：现在胶囊内外是同一张画面，不再突然变干净"),
+            optimized = listOf("底栏玻璃把合成结果导出给胶囊采样，拖拽切换时玻璃跟着走、不错位",
+                               "巡检脚本补 3 条底栏规则，防止这个坑再犯")),
         VersionNote("v1.0.3.10", "2026-12-04",
             added = listOf("胶囊里能看到被折射的图标和文字：接回镜像层 + combined 采样，图标文字真的在玻璃里面"),
             fixed = listOf("胶囊折射只覆盖上半部分：镜像层与可见层改成共用同一条 Modifier 链，几何不再错位",
