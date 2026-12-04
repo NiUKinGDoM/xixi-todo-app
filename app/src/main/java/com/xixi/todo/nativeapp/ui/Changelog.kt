@@ -11,6 +11,12 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.0", "2026-12-04",
+            added = listOf("更新功能照徒步小记改：弹窗样式、日志折叠、离线判断、浏览器下载兜底"),
+            fixed = listOf("胶囊折射歪：镜像层与实体图标层几何完全对齐", "列表滚动卡顿"),
+            optimized = listOf("镜像层 lens 改 pressProgress 驱动")),
+        VersionNote("v1.0.2.9", "2026-12-04",
+            optimized = listOf("列表滚动卡顿：行卡片改轻量绘制，去掉每行 30 个 spring 动画，回调容器 @Stable")),
         VersionNote("v1.0.2.8", "2026-12-04",
             fixed = listOf("胶囊折射歪：镜像层补 panelOffset 跟手位移、图文布局与实体层对齐")),
         VersionNote("v1.0.2.7", "2026-12-04",

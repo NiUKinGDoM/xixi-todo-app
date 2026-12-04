@@ -457,27 +457,29 @@ fun BottomBar(
             //   上一版只录裸图标，胶囊 lens 折射的是裸图标 ⇒ 几乎看不出弯折。
             val mirrorEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(dark) {
                 {
-                    // ★同 TopBar：真机驱动创建 RenderEffect 偶尔抛，必须兜住，绝不崩。
-                    try {
-                        vibrancy()
-                        // ★文字小，镜像层 blur 8dp + lens 24dp 会先把字糊没，
-                        //   胶囊再折射的是糊掉的图 —— 降到这里保住字形。
-                        blur(2f.dp.toPx())
-                        lens(10f.dp.toPx(), 10f.dp.toPx())
-                    } catch (t: Throwable) { /* 降级：无折射也不崩 */ }
+                    // ★★真凶：原来恒定 lens(10dp,10dp)，静止时也在扭曲图标文字并录进
+                    //   backdrop，胶囊采样到的是歪的字。官方是 lens(... * pressProgress)，
+                    //   静止 p=0 完全不折射。同 TopBar 用 try 兜住 RenderEffect 异常。
+                    val p = pressProgress
+                    if (p > 0.01f) {
+                        try {
+                            vibrancy()
+                            blur(2f.dp.toPx() * p)
+                            lens(10f.dp.toPx() * p, 10f.dp.toPx() * p)
+                        } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
+                    }
                 }
             }
             // ★低版本/软件渲染直接跳过整层，只留可见图标（不闪退）
             if (com.xixi.todo.nativeapp.ui.liquid.LiquidGlass.gpuEffectsUsable && bd != null) {
             Row(
-                Modifier.fillMaxWidth()
-                    .height(barHeight - pad)
-                    .padding(horizontal = pad)
+                // ★★真凶：镜像层必须和实体图标层**同一坐标系**。
+                //   抄官方的 height(barHeight-pad)+padding(pad) 在官方(64dp条/pad4)成立，
+                //   我们这边条高62dp/pad6 → 镜像中心上移3dp、右移6dp，折射就"歪"。
+                //   改成 fillMaxSize() 与实体层③完全重合，去掉 padding 和 panelOffset。
+                Modifier.fillMaxSize()
                     .alpha(0f)
                     .layerBackdrop(tabsBackdrop)
-                    // ★★官方这一行是关键：镜像层跟着整条底栏一起位移。
-                    //   缺了它，拖动时镜像内容停在原地、胶囊却移走了 ⇒ 折射"歪"。
-                    .graphicsLayer { translationX = panelOffset }
                     .drawBackdrop(
                         backdrop = pageBd,
                         shape = { androidx.compose.foundation.shape.RoundedCornerShape(50) },

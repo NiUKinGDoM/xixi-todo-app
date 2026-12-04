@@ -57,6 +57,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -128,6 +130,10 @@ fun MainContent(
     var swipeAccum by remember { mutableFloatStateOf(0f) }
     // ★用 rememberUpdatedState 拿最新回调；pointerInput key 必须是稳定 Unit。
     //   原来把 onSwipePage（内联 lambda，每次重组新实例）当 key，会导致手势中途被取消。
+    // ★7 个回调打包成 @Stable 容器一次，避免每行 7 个内联 lambda 导致全量重组
+    val cb = remember(onToggle, onPin, onEdit, onDelete, onDetail, onToggleSelect, onEnterMulti) {
+        RowCallbacks(onToggle, onPin, onEdit, onDelete, onDetail, onToggleSelect, onEnterMulti)
+    }
     val currentSwipePage by rememberUpdatedState(onSwipePage)
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         detectHorizontalDragGestures(
@@ -206,9 +212,7 @@ fun MainContent(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
         ) {
             items(todos, key = { it.id }) { t ->
-                TodoRow(t, today, tomorrow, { onToggle(t) }, { onPin(t) }, { onEdit(t) }, { onDelete(t) },
-                    { onDetail(t) }, multiSelect, t.id in selectedIds,
-                    { onToggleSelect(t.id) }, { onEnterMulti(t.id) })
+                TodoRow(t, today, tomorrow, cb, multiSelect, t.id in selectedIds)
             }
             // 尾巴留白：唯一一处让位底栏，别在 Column 上再留一遍。
             // ★快速语法引导已改成首次打开弹一次（见 TodoApp.showGuide），不再常驻这里。
@@ -218,20 +222,61 @@ fun MainContent(
     }
 }
 
+/**
+ * ★列表行专用轻量玻璃（2026-12-04 性能优化）：
+ *   不用 glassStatic（composed + graphicsLayer + Path clipPath），
+ *   直接 drawBehind 画一层填充 + 一条边。视觉几乎一样，但零离屏层、零 composed。
+ *   LazyColumn 滚动时每行都要重组，这里省下的成本乘以可见行数。
+ */
+private fun Modifier.flatCard(veil: Float, dark: Boolean): Modifier = this.drawBehind {
+    val cr = androidx.compose.ui.geometry.CornerRadius(Radii.SUB.dp.toPx(), Radii.SUB.dp.toPx())
+    drawRoundRect(
+        color = if (dark) Color(0xFF1E293B).copy(alpha = veil.coerceAtMost(0.92f))
+                else Color(0xFFFFFFFF).copy(alpha = veil.coerceAtMost(0.92f)),
+        cornerRadius = cr
+    )
+    drawRoundRect(
+        color = Color.Black.copy(alpha = if (dark) 0.12f else 0.05f),
+        cornerRadius = cr, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+    )
+}
+
+/** ★列表行回调容器：@Stable 让 Compose 能跳过参数未变化的行（原来 7 个内联 lambda 每次重组都新建）。 */
+@Stable
+private class RowCallbacks(
+    val toggle: (Todo) -> Unit,
+    val pin: (Todo) -> Unit,
+    val edit: (Todo) -> Unit,
+    val delete: (Todo) -> Unit,
+    val detail: (Todo) -> Unit,
+    val toggleSelect: (String) -> Unit,
+    val enterMulti: (String) -> Unit
+)
+
+/** 列表行里的轻量图标按钮：无 interactionSource、无 spring 动画，只保留点击。 */
+@Composable
+private fun FlatIconButton(
+    label: String, onClick: () -> Unit, tint: Color,
+    modifier: Modifier = Modifier, content: @Composable () -> Unit
+) {
+    Box(modifier.size(34.dp).drawBehind {
+        val cr = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+        drawRoundRect(color = Color.White.copy(alpha = 0.10f), cornerRadius = cr)
+        drawRoundRect(color = Color.Black.copy(alpha = 0.05f), cornerRadius = cr,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
+    }.safeClickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        content()
+    }
+}
+
 @Composable
 private fun TodoRow(
     todo: Todo,
     today: String,
     tomorrow: String,
-    onToggle: () -> Unit,
-    onPin: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-    onDetail: () -> Unit,
+    cb: RowCallbacks,
     multiSelect: Boolean = false,
-    selected: Boolean = false,
-    onToggleSelect: () -> Unit = {},
-    onEnterMulti: () -> Unit = {}
+    selected: Boolean = false
 ) {
     // 日期可能是脏数据，parse 前先校验，否则 "2026-1-5" 也能比；格式不对就当不逾期
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
@@ -260,8 +305,9 @@ private fun TodoRow(
     Row(
         // ★每条待办加高加厚实：纵向内边距 8→15dp、卡片间距 8→10dp；
         //   文字放大一档、标题与元信息之间留呼吸，不再挤成扁扁一条。
-        Modifier.fillMaxWidth().glassStatic(corner = Radii.SUB,
-                veil = if (multiSelect && selected) 0.75f else 0.55f, flat = true)
+        Modifier.fillMaxWidth().flatCard(
+                veil = if (multiSelect && selected) 0.75f else 0.55f,
+                dark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current)
             .then(if (multiSelect && selected) Modifier.border(
                 1.dp, AccentIndigo, RoundedCornerShape(Radii.SUB)) else Modifier)
             .padding(horizontal = 12.dp, vertical = 15.dp),
@@ -269,18 +315,18 @@ private fun TodoRow(
     ) {
         // 多选模式：勾选框变成选择框（选中=靛紫实心勾）
         if (multiSelect) {
-            Checkbox(checked = selected, onCheckedChange = { onToggleSelect() },
+            Checkbox(checked = selected, onCheckedChange = { cb.toggleSelect(todo.id) },
                 modifier = Modifier.size(22.dp))
         } else {
-            Checkbox(checked = todo.done, onCheckedChange = { onToggle() }, modifier = Modifier.size(22.dp))
+            Checkbox(checked = todo.done, onCheckedChange = { cb.toggle(todo) }, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.width(10.dp))
         // ★非多选：点看详情、长按进多选；多选模式：点整行切换选择
         Column(
             Modifier.weight(1f).safeCombinedClickable(
                 onLongClickLabel = "进入多选",
-                onLongClick = if (multiSelect) null else onEnterMulti,
-                onClick = if (multiSelect) onToggleSelect else onDetail
+                onLongClick = if (multiSelect) null else ({ cb.enterMulti(todo.id) }),
+                onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) }) else ({ cb.detail(todo) })
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,18 +359,16 @@ private fun TodoRow(
         }
         // 三个操作统一方形玻璃按钮（带震动 + 按压回弹）；多选时隐藏，避免误触
         if (!multiSelect) Row(verticalAlignment = Alignment.CenterVertically) {
-            GlassIconButton("置顶", onPin, modifier = Modifier.size(34.dp),
-                tint = if (todo.pinned) AccentIndigo else InkMuted, active = todo.pinned) {
+            FlatIconButton("置顶", { cb.pin(todo) }, tint = if (todo.pinned) AccentIndigo else InkMuted) {
                 TodoIcon(TodoIcon.PIN, null, tint = if (todo.pinned) AccentIndigo else InkMuted,
                     modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(4.dp))
-            GlassIconButton("编辑", onEdit, modifier = Modifier.size(34.dp), tint = InkSecondary) {
+            FlatIconButton("编辑", { cb.edit(todo) }, tint = InkSecondary) {
                 TodoIcon(TodoIcon.EDIT, null, tint = InkSecondary, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(4.dp))
-            GlassIconButton("删除", onDelete, modifier = Modifier.size(34.dp),
-                tint = com.xixi.todo.nativeapp.ui.theme.Palette.dangerSoft) {
+            FlatIconButton("删除", { cb.delete(todo) }, tint = com.xixi.todo.nativeapp.ui.theme.Palette.dangerSoft) {
                 TodoIcon(TodoIcon.DELETE, null,
                     tint = com.xixi.todo.nativeapp.ui.theme.Palette.dangerSoft,
                     modifier = Modifier.size(20.dp))

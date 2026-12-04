@@ -401,6 +401,8 @@ fun TodoApp(
     //   每次启动都查。跳过版本（isSkipped）仍生效，不骚扰已选"跳过"的用户。
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
+            // ★照徒步小记：离线不查（连上但没网的 Wi-Fi 会白等一堆超时）
+            if (!com.xixi.todo.nativeapp.data.Net.isOnline(ctx)) return@withContext
             com.xixi.todo.nativeapp.data.UpdateChecker.markChecked(ctx)
             val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
             val update = com.xixi.todo.nativeapp.data.UpdateChecker.check()
@@ -588,12 +590,17 @@ fun TodoApp(
             version = u.version, notes = u.notes,
             percent = updatePercent, status = updateStatus,
             onDismiss = { showUpdate = null },
-            onSkip = {
-                com.xixi.todo.nativeapp.data.UpdateChecker.skip(ctx, u.version)
-                showUpdate = null
-            },
+            onSkip = { showUpdate = null },   // 保留参数兼容；弹窗已去掉"跳过此版"
             onUpdate = { startUpdate(u) },
-            onInstall = { installApk() }
+            onInstall = { installApk() },
+            // ★照徒步小记：失败时"改用浏览器下载"—— 打开新仓库 Releases 页面
+            onBrowser = {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest"))
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { ctx.startActivity(intent) }
+            }
         )
     }
     if (showChangelog) {
@@ -680,6 +687,10 @@ fun TodoApp(
             onCheckUpdate = {
                 // 手动检查：立即联网，不受 6 小时节流限制
                 scope.launch {
+                    if (!com.xixi.todo.nativeapp.data.Net.isOnline(ctx)) {
+                        AppToast.show("离线，稍后再试")
+                        return@launch
+                    }
                     AppToast.show("正在检查更新…")
                     val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
                     val u = withContext(Dispatchers.IO) {

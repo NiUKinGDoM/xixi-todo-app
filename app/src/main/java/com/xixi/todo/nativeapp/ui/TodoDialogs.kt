@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -423,7 +425,7 @@ fun SettingsDialog(
             }
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { GlassButton("检查更新", onClick = onCheckUpdate) }
+                Box(Modifier.weight(1f)) { GlassButton("检测更新", onClick = onCheckUpdate) }
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) { GlassButton("更新日志", onClick = onChangelog) }
             }
@@ -565,14 +567,17 @@ fun UpdateDialog(
     onDismiss: () -> Unit,
     onSkip: () -> Unit,
     onUpdate: () -> Unit,
-    onInstall: () -> Unit = {}
+    onInstall: () -> Unit = {},
+    onBrowser: () -> Unit = {}
 ) {
     dialogScope(onDismiss) {
         Column {
-            DialogTitle("发现新版本 v$version")
-            Spacer(Modifier.height(10.dp))
-            DialogMessage("更新内容：")
+            // ★照徒步小记：标题带 NewReleases 图标，副标题固定文案
+            DialogTitle("新版本 v$version", icon = Icons.Filled.Info)
             Spacer(Modifier.height(6.dp))
+            Text("下载完成后按系统提示安装",
+                color = InkMuted, fontSize = 12.sp, lineHeight = 17.sp)
+            Spacer(Modifier.height(10.dp))
             // notes 是纯文本（【新增】/【修复】/【优化】），按行显示，可滚动
             Column(
                 Modifier
@@ -584,8 +589,13 @@ fun UpdateDialog(
                         Color.White.copy(alpha = 0.06f) else Color(0xFFF1F4FB))
                     .padding(12.dp)
             ) {
-                notes.lines().filter { it.isNotBlank() }.forEach { line ->
-                    Text(line, color = Ink, fontSize = 12.sp, lineHeight = 19.sp)
+                notes.lines().filter { it.isNotBlank() }.take(60).forEach { line ->
+                    val isHeader = line.startsWith("【") && line.endsWith("】")
+                    Text(line,
+                        color = if (isHeader) com.xixi.todo.nativeapp.ui.theme.AccentIndigo else Ink,
+                        fontSize = if (isHeader) 13.sp else 12.sp,
+                        fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+                        lineHeight = 18.sp)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -594,29 +604,36 @@ fun UpdateDialog(
                 Text(status.ifBlank { "正在下载… $percent%" },
                     color = InkSecondary, fontSize = 11.sp)
                 Spacer(Modifier.height(6.dp))
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { (percent.coerceIn(0, 100) / 100f) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
-                    color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo
-                )
+                // ★照徒步小记：自绘 6dp 进度条，圆角 3dp
+                Box(Modifier.fillMaxWidth().height(6.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
+                    .background(InkMuted.copy(alpha = 0.08f))) {
+                    Box(Modifier.fillMaxWidth(percent.coerceIn(0, 100) / 100f).height(6.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
+                        .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
+                }
                 if (percent >= 100) {
                     Spacer(Modifier.height(10.dp))
                     GlassButton("安装更新", primary = true, onClick = onInstall)
                 }
             } else {
-                if (status.isNotBlank()) {
+                if (status.isNotBlank() && (status.contains("失败") || status.contains("错误"))) {
                     Text(status, color = com.xixi.todo.nativeapp.ui.theme.DangerRed, fontSize = 11.sp)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    Text("改用浏览器下载",
+                        color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.safeClickable(onClick = onBrowser))
+                    Spacer(Modifier.height(6.dp))
+                } else if (status.isNotBlank()) {
+                    Text(status, color = InkSecondary, fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
                 }
                 GlassButton("立即更新", primary = true, onClick = onUpdate)
             }
             Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { GlassButton("跳过此版", onClick = onSkip) }
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) { GlassButton("稍后", onClick = onDismiss) }
-            }
+            // ★照徒步小记：只留「稍后再说」一个次要按钮（去掉"跳过此版"）
+            GlassButton("稍后再说", onClick = onDismiss)
         }
     }
 }
@@ -671,11 +688,17 @@ fun TodoDetailDialog(todo: Todo, onClose: () -> Unit) {
 /** 完整更新日志弹窗：从第一版起，按新增/修复/优化分组，可滚动。 */
 @Composable
 fun ChangelogDialog(onDismiss: () -> Unit) {
+    // ★照徒步小记：默认只展开最新一版，历史折叠点开看
+    var expanded by remember { mutableStateOf(setOf(0)) }
     dialogScope(onDismiss) {
         Column {
-            DialogTitle("更新日志")
+            DialogTitle("更新日志", icon = Icons.Filled.Info)
             Spacer(Modifier.height(6.dp))
-            Text("xixiの待办 · 手机版全部历史版本", color = InkMuted, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("xixiの待办 · 手机版", color = InkMuted, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                Text("${Changelog.versions.size} 个版本", color = InkMuted, fontSize = 11.sp)
+            }
             Spacer(Modifier.height(12.dp))
             Column(
                 Modifier
@@ -684,24 +707,54 @@ fun ChangelogDialog(onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState())
             ) {
                 Changelog.versions.forEachIndexed { vi, v ->
+                    val open = vi in expanded
+                    val nItems = v.added.size + v.fixed.size + v.optimized.size
                     Column(
-                        Modifier
-                            .fillMaxWidth()
+                        Modifier.fillMaxWidth()
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
                             .background(if (com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current)
                                 Color.White.copy(alpha = 0.06f) else Color(0xFFF1F4FB))
+                            .safeClickable {
+                                expanded = if (open) expanded - vi else expanded + vi
+                            }
                             .padding(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(v.version, color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
                                 fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            if (vi == 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Text("最新", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
+                                    fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                        .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo.copy(alpha = 0.12f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp))
+                            }
                             Spacer(Modifier.weight(1f))
+                            if (!open) Text("$nItems 项", color = InkMuted, fontSize = 10.sp)
+                            Spacer(Modifier.width(4.dp))
                             Text(v.date, color = InkMuted, fontSize = 10.sp)
                         }
-                        Spacer(Modifier.height(6.dp))
-                        v.added.forEach { Text("＋ $it", color = Ink, fontSize = 11.sp, lineHeight = 17.sp) }
-                        v.fixed.forEach { Text("• 修复：$it", color = InkSecondary, fontSize = 11.sp, lineHeight = 17.sp) }
-                        v.optimized.forEach { Text("• 优化：$it", color = InkSecondary, fontSize = 11.sp, lineHeight = 17.sp) }
+                        if (open) {
+                            Spacer(Modifier.height(8.dp))
+                            if (v.added.isNotEmpty()) {
+                                Text("新增", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                v.added.forEach { Text("＋ $it", color = Ink, fontSize = 11.sp, lineHeight = 17.sp) }
+                            }
+                            if (v.fixed.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("修复", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                v.fixed.forEach { Text("＋ $it", color = InkSecondary, fontSize = 11.sp, lineHeight = 17.sp) }
+                            }
+                            if (v.optimized.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("优化", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
+                                    fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                v.optimized.forEach { Text("＋ $it", color = InkSecondary, fontSize = 11.sp, lineHeight = 17.sp) }
+                            }
+                        }
                     }
                     if (vi != Changelog.versions.lastIndex) Spacer(Modifier.height(10.dp))
                 }
