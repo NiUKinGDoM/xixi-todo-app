@@ -29,6 +29,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 设置页「开启通知权限」入口：用户首次拒绝后从这里恢复 */
+    fun requestNotifPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !com.xixi.todo.nativeapp.data.ReminderScheduler.hasPermission(this)
+        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -56,7 +63,8 @@ class MainActivity : ComponentActivity() {
                         val next = if (dark) "light" else "dark"
                         themeMode = next
                         ThemePrefs.save(this@MainActivity, next)
-                    }
+                    },
+                    onNotifyPermission = { this@MainActivity.requestNotifPermission() }
                 )
             }
         }

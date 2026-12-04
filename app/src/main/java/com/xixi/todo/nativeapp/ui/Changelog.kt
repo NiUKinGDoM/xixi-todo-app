@@ -11,6 +11,10 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.2", "2026-12-04",
+            added = listOf("通知点击直接打开 App、设置页震动开关与通知权限入口"),
+            fixed = listOf("胶囊默认玻璃质感丢失：静止时三层全关，已恢复固定模糊与高光"),
+            optimized = listOf("通知发送前权限双检，个别 ROM 不再静默失败")),
         VersionNote("v1.0.3.1", "2026-12-04",
             added = listOf("更新功能完全对齐徒步小记：签名校验、断点续传状态机、串行节点、version.json 新结构"),
             optimized = listOf("下载状态应用级保存，关弹窗仍在跑；校验通过自动拉起安装器")),

@@ -211,7 +211,19 @@ class ReminderReceiver : BroadcastReceiver() {
                 (t.time == time || (t.time.isBlank() && time.isBlank()))
         }
         if (stillPending) {
+            // ★照徒步小记：发通知前双检权限（个别 ROM 上 notify 会抛 SecurityException）
+            if (!androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() ||
+                !ReminderScheduler.hasPermission(ctx)) return
             ReminderScheduler.ensureChannel(ctx)
+            // ★点通知打开 App（原来没有 contentIntent，点了没反应）
+            val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val pi = PendingIntent.getActivity(
+                ctx, key.hashCode() and Int.MAX_VALUE, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            )
             val content = if (overdue) "已逾期 · $due" else
                 if (time.isNotBlank()) "$due $time" else due
             val contentText = when {
@@ -221,6 +233,7 @@ class ReminderReceiver : BroadcastReceiver() {
             }
             val n = NotificationCompat.Builder(ctx, ReminderScheduler.CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(pi)
                 .setContentTitle("待办提醒")
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))

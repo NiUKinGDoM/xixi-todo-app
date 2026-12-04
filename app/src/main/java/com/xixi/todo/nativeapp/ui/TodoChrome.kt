@@ -645,22 +645,25 @@ fun BottomBar(
                     backdrop = combinedBd,
                     shape = { androidx.compose.foundation.shape.RoundedCornerShape(26.dp) },
                     effects = {
+                        // ★静止也要有液态玻璃质感：固定 vibrancy + 模糊（只对这一个胶囊生效）
+                        //   之前把 effects 全绑 pressProgress，静止时三层全关 ⇒ 直接透到页面，很丑。
                         val p = pressProgress
-                        if (p > 0.01f) {
-                            try {
-                                vibrancy()
-                                // ★只有边缘折射，中间平 —— refractionHeight 小（10dp*progress）
-                                lens(10f.dp.toPx() * p, 14f.dp.toPx() * p)
-                            } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
-                        }
+                        try {
+                            vibrancy()
+                            blur(6f.dp.toPx())
+                            // 按住才叠加边缘折射（中间平、两边弯，照官方配方）
+                            if (p > 0.01f) lens(10f.dp.toPx() * p, 14f.dp.toPx() * p)
+                        } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
                     },
                     highlight = {
-                        com.kyant.backdrop.highlight.Highlight.Default.copy(alpha = pressProgress * 0.6f)
+                        // 常驻一点高光，静止也看得出是玻璃；按住时更亮
+                        com.kyant.backdrop.highlight.Highlight.Default.copy(
+                            alpha = 0.28f + 0.5f * pressProgress)
                     },
                     onDrawSurface = {
-                        // 极薄的膜：静止时几乎透明（字清晰），按下时稍显玻璃
+                        // 静止就有玻璃底色（不透明到页面），但 veil 有上限不糊字
                         drawRect((if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF))
-                            .copy(alpha = 0.02f + 0.05f * pressProgress))
+                            .copy(alpha = (if (dark) 0.16f else 0.14f) + 0.05f * pressProgress))
                     }
                 ))
         }
