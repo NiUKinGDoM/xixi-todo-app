@@ -1,0 +1,13 @@
+# 构建产物
+build/
+.gradle/
+*.apk
+*.aab
+# 临时验证截图
+.tmp-shots/
+# IDE / 系统
+.idea/
+*.iml
+.DS_Store
+local.properties
+.kotlin/

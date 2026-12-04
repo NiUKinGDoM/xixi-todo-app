@@ -1,0 +1,773 @@
+package com.xixi.todo.nativeapp.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+
+import com.xixi.todo.nativeapp.data.Todo
+import com.xixi.todo.nativeapp.data.TodoStore
+import com.xixi.todo.nativeapp.data.TodoSync
+import com.xixi.todo.nativeapp.data.advanceRepeat
+import com.xixi.todo.nativeapp.ui.liquid.LiquidBackdropHost
+import com.xixi.todo.nativeapp.ui.liquid.LiquidGlass
+import com.xixi.todo.nativeapp.ui.liquid.LocalContentBackdrop
+import com.xixi.todo.nativeapp.ui.liquid.LocalLiquidBackdrop
+import com.xixi.todo.nativeapp.ui.theme.InkSecondary
+import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+// 底栏 4 项：全部 / 未完成 / 已逾期 / 完成（跟桌面版五档里的四档对齐，去掉「今天」）
+val FILTERS = listOf(
+    "全部" to "all", "未完成" to "pending", "已逾期" to "overdue", "完成" to "done"
+)
+
+/**
+ * 应用根布局 —— 1:1 对齐徒步小记验证过 143 版的骨架：
+ *
+ *   Box
+ *   └─ LiquidBackdropHost（背景 + 全部内容，作为唯一采样源）
+ *        └─ Box
+ *             ├─ Canvas 画渐变背景（spots=false）
+ *             ├─ AuroraLayer 流动光斑
+ *             └─ MainContent
+ *   ├─ TopBar（浮层，兄弟节点）
+ *   ├─ BottomBar（浮层，兄弟节点）
+ *   └─ AppToastHost
+ *
+ * ★背景必须在 LiquidBackdropHost **里面**：放外面玻璃采样到的是空纹理，
+ *  折射出来一片死白 —— 这是上一版"整页都乱"的根因。
+ * ★内容不给顶栏/底栏留固定 padding：浮层本来就盖在内容上，两边都留会白出一大截。
+ */
+@Composable
+fun TodoApp(
+    isDark: Boolean = LocalIsDark.current,
+    onToggleTheme: () -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val hapticView = LocalView.current
+
+    // 背景基准形态喂给 bgBackdrop（页面内卡片采样它，不会自采样）
+    val bgBackdrop = rememberCanvasBackdrop(onDraw = { drawTodoBackground(isDark) })
+    val contentBackdrop = rememberLayerBackdrop()
+
+    val todos = remember { mutableStateListOf<Todo>() }
+    // ★默认落在「未完成」页：打开就能看到要做的全部事项
+    var filter by remember { mutableStateOf("pending") }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var editing by remember { mutableStateOf<Todo?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showAdd by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<Todo?>(null) }
+    var showGuide by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var detailTodo by remember { mutableStateOf<Todo?>(null) }   // 点卡片看详情（只读）
+    var multiSelect by remember { mutableStateOf(false) }        // 多选模式
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showUpdate by remember { mutableStateOf<com.xixi.todo.nativeapp.data.UpdateChecker.Update?>(null) }
+    // 应用内更新状态：-1=未下载，0..100=进度
+    var updatePercent by remember { mutableStateOf(-1) }
+    var updateStatus by remember { mutableStateOf("") }
+    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+    var showChangelog by remember { mutableStateOf(false) }
+    // 二次退出：2 秒内再按一次返回键才真退出
+    var exitArmed by remember { mutableStateOf(false) }
+    // 顶栏标题：SharedPreferences 记住，默认「xixiの待办」
+    val titlePrefs = ctx.getSharedPreferences("xixi_todo_prefs", android.content.Context.MODE_PRIVATE)
+    var appTitle by remember {
+        mutableStateOf(titlePrefs.getString("app_title", "xixiの待办") ?: "xixiの待办")
+    }
+    val scope = rememberCoroutineScope()
+
+    // ★切筛选页/双击底栏都回顶层：原来 LazyColumn 保留上一页滚动偏移，
+    //   从「完成」切到「全部」还停在中下部，看着像没切换。
+    /** 双击底栏：从磁盘重新读一次，保证看到的是最新数据 */
+    fun refreshData() {
+        scope.launch {
+            val fresh = withContext(Dispatchers.IO) {
+                val loaded = TodoStore.load(ctx)
+                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
+                loaded
+            }
+            todos.clear(); todos.addAll(fresh)
+        }
+    }
+
+    fun scrollToTop(immediate: Boolean = false) {
+        scope.launch {
+            if (immediate) listState.scrollToItem(0)
+            else listState.animateScrollToItem(0)
+        }
+    }
+
+    // 应用内更新：自动测速选镜像 → 断点下载 → 进度 → 安装
+    fun startUpdate(u: com.xixi.todo.nativeapp.data.UpdateChecker.Update) {
+        if (updatePercent in 0 until 100) return   // 正在下载，不重复启动
+        updatePercent = 0
+        updateStatus = "正在选择最快节点…"
+        downloadedApk = null
+        scope.launch {
+            val mirrors = com.xixi.todo.nativeapp.data.UpdateChecker.downloadMirrors(u.apk)
+            val ordered = mirrors.map { it.second }
+            // ★先测速把最快的排到前面，但失败要多节点兜底 —— 上一版只试一个节点，
+            //   那个节点稍后挂掉就整个更新失败，明明另两个能用。
+            val fast = com.xixi.todo.nativeapp.data.ApkDownloader.pickFastest(ordered)
+            val urls = listOf(fast) + ordered.filter { it != fast }
+            val errors = mutableListOf<String>()
+
+            for ((idx, url) in urls.withIndex()) {
+                withContext(Dispatchers.Main) {
+                    updateStatus = if (idx == 0) "正在下载（最快节点）" else "换用备用节点 ${idx + 1}/${urls.size}…"
+                }
+                val r = com.xixi.todo.nativeapp.data.ApkDownloader.download(ctx, url) { p ->
+                    scope.launch(Dispatchers.Main) {
+                        updatePercent = p.percent.coerceIn(0, 100)
+                        updateStatus = "正在下载 ${p.percent}%"
+                    }
+                }
+                if (r.ok && r.file != null) {
+                    withContext(Dispatchers.Main) {
+                        updatePercent = 100
+                        updateStatus = "下载完成，可以安装"
+                        downloadedApk = r.file
+                    }
+                    return@launch
+                }
+                errors += "${if (idx == 0) "最快节点" else "节点${idx + 1}"}: ${r.msg}"
+                // 下载失败的半成品必须清掉，否则下次会从脏分片续传
+                com.xixi.todo.nativeapp.data.ApkDownloader.clearPartial(ctx)
+            }
+            withContext(Dispatchers.Main) {
+                updatePercent = -1
+                updateStatus = "全部节点失败 — ${errors.joinToString("；")}"
+                AppToast.show("更新失败：${errors.firstOrNull() ?: "未知错误"}")
+            }
+        }
+    }
+
+    fun installApk() {
+        val apk = downloadedApk ?: return
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                ctx, "${ctx.packageName}.fileprovider", apk)
+            val intent = android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = uri
+                flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            }
+            ctx.startActivity(intent)
+        } catch (t: Throwable) {
+            AppToast.show("无法安装：${t.message ?: "未知错误"}")
+        }
+    }
+
+    // 备份导出/导入：系统文件选择器，不依赖 READ/WRITE_EXTERNAL_STORAGE 权限
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val ok = try {
+                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(TodoStore.serialize(todos.toList()).toByteArray(Charsets.UTF_8))
+                    true
+                } ?: false
+            } catch (t: Throwable) { false }
+            withContext(Dispatchers.Main) {
+                AppToast.show(if (ok) "备份已导出" else "导出失败，请换一个位置")
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val text = try {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+            } catch (t: Throwable) { null }
+            val parsed = text?.let { TodoStore.parse(it) }
+            if (parsed == null) {
+                withContext(Dispatchers.Main) { AppToast.show("文件格式不对，没有恢复") }
+                return@launch
+            }
+            // 覆盖前先备份当前数据（跟 WebDAV 覆盖前备份同一条规矩）
+            TodoStore.backupBeforeOverwrite(ctx)
+            val saved = TodoStore.save(ctx, parsed)
+            val now = System.currentTimeMillis()
+            if (saved) TodoStore.writeMeta(ctx, now)
+            if (saved) {
+                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, parsed)
+                withContext(Dispatchers.Main) {
+                    todos.clear(); todos.addAll(parsed)
+                    AppToast.show("已恢复 ${parsed.size} 条待办")
+                }
+            } else {
+                withContext(Dispatchers.Main) { AppToast.show("恢复失败，请检查存储空间") }
+            }
+        }
+    }
+
+    // 串行写：快速连点以前会多个协程同时 rename 同一个 tmp 文件，丢改动
+    val saveMutex = remember { Mutex() }
+    var pushJob by remember { mutableStateOf<Job?>(null) }
+
+    fun persist() {
+        val snapshot = todos.toList()
+        pushJob?.cancel()
+        scope.launch {
+            // 本地保存成功才写本地 meta，也才有资格推云端（对齐桌面 save_todos）
+            val ok = withContext(Dispatchers.IO) {
+                saveMutex.withLock { TodoStore.save(ctx, snapshot) }
+            }
+            if (!ok) {
+                AppToast.show("保存失败！请检查存储空间")
+                return@launch
+            }
+            val nowLocal = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                TodoStore.writeMeta(ctx, nowLocal)
+                // 数据变了就重排提醒：新加到点的、改时间的、勾完成取消的都在这里生效
+                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, snapshot)
+            }
+
+            val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
+            if (cfg.ready) {
+                pushJob = launch {
+                    delay(2000)
+                    val latest = withContext(Dispatchers.IO) { TodoStore.serialize(todos.toList()) }
+                    // ★上传与写 meta 用同一个 now：对齐桌面 _do_push（push 成功才 write_meta(now)），
+                    //  本地与云端时间戳一致，下次拉取才不会把新数据误判成旧的。
+                    val now = System.currentTimeMillis()
+                    val r = withContext(Dispatchers.IO) { TodoSync.upload(ctx, latest, now) }
+                    if (r.first) {
+                        withContext(Dispatchers.IO) { TodoStore.writeMeta(ctx, now) }
+                    } else {
+                        AppToast.show("云同步失败：${r.second}")
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
+        if (cfg.ready) {
+            val pull = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
+            val remote = pull.first
+            if (remote != null) {
+                val parsed = withContext(Dispatchers.IO) { TodoStore.parse(remote.content) }
+                if (parsed != null) {
+                    // ★决策与桌面版 app.py sync_pull 完全一致：
+                    //   只有「云端有 meta(ts>0) 且 remote <= local 且本地文件在」才判本地新；
+                    //   云端没 meta(ts=0) 时按云端新处理（桌面版同理），避免两端行为相反。
+                    val localTs = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+                    val localFile = java.io.File(ctx.filesDir, TodoStore.FILE_NAME)
+                    val localFileExists = localFile.exists()
+                    // ★保护本地数据：本地有内容但没 meta（老版本升级/meta 丢失）时不能让
+                    //   云端空数据无声覆盖，判本地新反推上云（与桌面 app.py 同一条保护）。
+                    val localHasData = localFileExists && localFile.length() > 2
+                    val localUnprotected = localTs == 0L && localHasData
+                    val localIsNewer = (remote.updatedAt > 0L && remote.updatedAt <= localTs && localFileExists)
+                        || localUnprotected
+                    withContext(Dispatchers.IO) {
+                        if (localIsNewer) {
+                            // 本地更新 → 不覆盖，把本地反推上云，成功后写本地 meta（用 now）
+                            val local = TodoStore.load(ctx)
+                            val now = System.currentTimeMillis()
+                            val r = TodoSync.upload(ctx, TodoStore.serialize(local), now)
+                            if (r.first) TodoStore.writeMeta(ctx, now)
+                            withContext(Dispatchers.Main) {
+                                todos.clear(); todos.addAll(local)
+                                AppToast.show(if (r.first) "本地更新，已推到云端" else "反推失败：${r.second}")
+                            }
+                        } else {
+                            // 云端新（或云端无 meta）→ 覆盖前先备份，再用云端，写 meta
+                            //   （云端无 meta 时写 now，跟桌面版 remote_ts or now 一致）
+                            val backup = TodoStore.backupBeforeOverwrite(ctx)
+                            val saved = TodoStore.save(ctx, parsed)
+                            if (saved) {
+                                TodoStore.writeMeta(ctx,
+                                    if (remote.updatedAt > 0L) remote.updatedAt else System.currentTimeMillis())
+                            }
+                            withContext(Dispatchers.Main) {
+                                if (saved) todos.clear(); todos.addAll(parsed)
+                                AppToast.show(
+                                    if (!saved) "写入本地失败"
+                                    else "已从云端同步 ${parsed.size} 条" +
+                                        (if (backup.isNotBlank()) "（已备份）" else "")
+                                )
+                            }
+                        }
+                    }
+                    return@LaunchedEffect
+                }
+            }
+        }
+        val loaded = withContext(Dispatchers.IO) { TodoStore.load(ctx) }
+        todos.clear(); todos.addAll(loaded)
+        withContext(Dispatchers.IO) {
+            com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
+        }
+    }
+
+    // 首次打开引导弹窗：只弹一次，用 SharedPreferences 记住。列表里不再常驻引导卡。
+    LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("xixi_todo_prefs", android.content.Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("guide_shown", false)) {
+            showGuide = true
+            prefs.edit().putBoolean("guide_shown", true).apply()
+        }
+    }
+
+    // 数据（含云端同步）落地后统一重排提醒。persist 内部已经排过，这里靠 snapshot 去重，
+    // 但多排一次是幂等的（同请求码覆盖），代价可忽略。
+    // ★key 用数据内容而不是 size：云端改了某条的 due/time 但条数不变时也要重排
+    val todosRevision = todos.joinToString("|") { "${it.id}:${it.due}:${it.time}:${it.done}" }
+    LaunchedEffect(todosRevision) {
+        withContext(Dispatchers.IO) {
+            com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, todos.toList())
+        }
+    }
+
+    val visible = filterTodos(todos, filter)
+
+    // ★切页回顶：必须在 filter 变化、列表重组完成后再滚，否则 scrollToItem(0)
+    //   打在旧列表上（上一版就栽在这：点了没反应，得再双击一次）。
+    LaunchedEffect(filter) {
+        listState.scrollToItem(0)
+    }
+
+    // ★二次退出：有弹窗时交给弹窗自己的 BackHandler 关闭；无弹窗时第一次提示、第二次退出
+    androidx.activity.compose.BackHandler(enabled = OverlayOpen.count.intValue == 0) {
+        if (exitArmed) {
+            (ctx as? android.app.Activity)?.finish()
+        } else {
+            exitArmed = true
+            AppToast.show("再按一次退出")
+            scope.launch {
+                kotlinx.coroutines.delay(2000)
+                exitArmed = false
+            }
+        }
+    }
+
+    // ★更新检测：用户 2026-12-04 要求「进软件自动检测更新」→ 去掉 6 小时节流，
+    //   每次启动都查。跳过版本（isSkipped）仍生效，不骚扰已选"跳过"的用户。
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            com.xixi.todo.nativeapp.data.UpdateChecker.markChecked(ctx)
+            val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
+            val update = com.xixi.todo.nativeapp.data.UpdateChecker.check()
+            if (update != null &&
+                com.xixi.todo.nativeapp.data.UpdateChecker.compare(update.version, cur) > 0 &&
+                !com.xixi.todo.nativeapp.data.UpdateChecker.isSkipped(ctx, update.version)) {
+                withContext(Dispatchers.Main) { showUpdate = update }
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalLiquidBackdrop provides bgBackdrop,
+        LocalContentBackdrop provides contentBackdrop
+    ) {
+        Surface(color = if (isDark) Color(0xFF0B1220) else Color(0xFFF7F9FC)) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // 弹窗打开时整层轻微模糊。
+                // ★性能：原来用 animateFloatAsState 并在组合期读 bgBlur 决定要不要 blur，
+                //   200ms 动画的每一帧都会重组整棵树（含全部卡片和底栏）。
+                //   现在用 Animatable，在 graphicsLayer 的 layer 阶段读值 —— 只重绘这一层，
+                //   零重组。弹窗开关是低频事件，LaunchedEffect 只在那时跑一次。
+                val overlayCount by OverlayOpen.count
+                val blurTarget = if (overlayCount > 0 && LiquidGlass.gpuEffectsUsable) 16f else 0f
+                val blurAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(blurTarget) {
+                    blurAnim.animateTo(blurTarget, tween(200))
+                }
+
+                // ★背景 + 内容 = 唯一采样源；浮层是它的兄弟
+                LiquidBackdropHost(
+                    state = contentBackdrop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        val r = blurAnim.value
+                        renderEffect = if (r > 0.05f) androidx.compose.ui.graphics.BlurEffect(
+                            radiusX = r * density,
+                            radiusY = r * density,
+                            edgeTreatment = androidx.compose.ui.graphics.TileMode.Clamp
+                        ) else null
+                        // Modifier.blur 内部就是 Offscreen；这里显式声明保持合成行为一致
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    }
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // 屏幕背景：不画光斑（交给下面会流动的 AuroraLayer，否则叠两层太亮）
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawTodoBackground(isDark, spots = false)
+                        }
+                        AuroraLayer(modifier = Modifier.fillMaxSize())
+
+                        MainContent(
+                            listState = listState,
+                            // ★左右滑动切页：与底栏四段顺序一致
+                            onSwipePage = { delta ->
+                                val keys = listOf("all", "pending", "overdue", "done")
+                                val i = keys.indexOf(filter).coerceAtLeast(0)
+                                // 右滑(delta>0)=回上一页，左滑(delta<0)=进下一页
+                                val ni = (i - delta).coerceIn(0, keys.lastIndex)
+                                if (ni != i) {
+                                    filter = keys[ni]
+                                    SafeTap.tap(hapticView)   // 切页轻震反馈
+                                }
+                            },
+                            todos = visible,
+                            allTodos = todos,
+                            filter = filter,
+                            onToggle = { todo ->
+                                // Checkbox 走 Material 点击、不带震动，这里补上（默认开）
+                                SafeTap.tap(hapticView)
+                                val i = todos.indexOfFirst { it.id == todo.id }
+                                if (i >= 0) {
+                                    todos[i] = if (todos[i].done) {
+                                        todos[i].copy(done = false, doneAt = null)
+                                    } else advanceRepeat(todos[i])
+                                    persist()
+                                }
+                            },
+                            onPin = { todo ->
+                                val i = todos.indexOfFirst { it.id == todo.id }
+                                if (i >= 0) {
+                                    val old = todos[i]
+                                    val newPin = !old.pinned
+                                    todos[i] = old.copy(pinned = newPin)
+                                    persist()
+                                    // ★与桌面 togglePin 一致：给明确反馈
+                                    AppToast.show(if (newPin) "已置顶：${old.title.take(14)}" else "已取消置顶")
+                                }
+                            },
+                            onEdit = { editing = it },
+                            onDelete = { confirmDelete = it },
+                            onDetail = { detailTodo = it },
+                            onAdd = { showAdd = true },
+                            onSettings = { showSettings = true },
+                            multiSelect = multiSelect,
+                            selectedIds = selectedIds,
+                            onToggleSelect = { id ->
+                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                            },
+                            onEnterMulti = { id ->
+                                multiSelect = true
+                                selectedIds = setOf(id)
+                            }
+                        )
+                    }
+                }
+
+                // ★浮层：顶栏、底栏都是采样源的兄弟节点，画在它之后
+                if (multiSelect) {
+                    MultiSelectBar(
+                        selectedCount = selectedIds.size,
+                        isDark = isDark,
+                        onExit = { multiSelect = false; selectedIds = emptySet() },
+                        onSelectAll = {
+                            selectedIds = if (selectedIds.size == visible.size) emptySet()
+                                          else visible.map { it.id }.toSet()
+                        },
+                        onDone = {
+                            // ★与单条勾选一致：重复任务要滚到下个周期，不能永久标完成
+                            val n = selectedIds.size
+                            todos.forEachIndexed { i, t ->
+                                if (t.id in selectedIds) {
+                                    todos[i] = if (t.repeat != "none") advanceRepeat(t)
+                                               else t.copy(done = true, doneAt = System.currentTimeMillis())
+                                }
+                            }
+                            persist(); multiSelect = false; selectedIds = emptySet()
+                            AppToast.show("已处理 $n 条")
+                        },
+                        onPin = {
+                            todos.forEachIndexed { i, t ->
+                                if (t.id in selectedIds) todos[i] = t.copy(pinned = true)
+                            }
+                            persist(); multiSelect = false; selectedIds = emptySet()
+                            AppToast.show("已置顶")
+                        },
+                        onDelete = {
+                            val n = selectedIds.size
+                            todos.removeAll { it.id in selectedIds }
+                            persist(); multiSelect = false; selectedIds = emptySet()
+                            AppToast.show("已删除 $n 项")
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                } else {
+                    TopBar(
+                        title = appTitle,
+                        onEditTitle = { showRename = true },
+                        count = todos.count { !it.done },
+                        isDark = isDark,
+                        onToggleTheme = onToggleTheme,
+                        onSettings = { showSettings = true },
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+                BottomBar(
+                    selected = filter,
+                    onSelect = { key ->
+                        if (key == filter) {
+                            // 双击当前页：回顶 + 重读数据
+                            refreshData()
+                            scope.launch { listState.animateScrollToItem(0) }
+                            AppToast.show("已回到顶部")
+                        } else {
+                            filter = key   // 回顶由 LaunchedEffect(filter) 在新列表组合后执行
+                        }
+                    },
+                    onAdd = { showAdd = true },
+                    onSettings = { showSettings = true },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        }
+    }
+
+    if (showGuide) {
+        FirstRunGuideDialog(onDismiss = { showGuide = false })
+    }
+    // 待办详情（只读）
+    detailTodo?.let { todo ->
+        TodoDetailDialog(todo, onClose = { detailTodo = null })
+    }
+    // 更新提示
+    showUpdate?.let { u ->
+        UpdateDialog(
+            version = u.version, notes = u.notes,
+            percent = updatePercent, status = updateStatus,
+            onDismiss = { showUpdate = null },
+            onSkip = {
+                com.xixi.todo.nativeapp.data.UpdateChecker.skip(ctx, u.version)
+                showUpdate = null
+            },
+            onUpdate = { startUpdate(u) },
+            onInstall = { installApk() }
+        )
+    }
+    if (showChangelog) {
+        ChangelogDialog(onDismiss = { showChangelog = false })
+    }
+    if (showRename) {
+        RenameTitleDialog(
+            current = appTitle,
+            onDismiss = { showRename = false },
+            onSave = { newTitle ->
+                appTitle = newTitle
+                titlePrefs.edit().putString("app_title", newTitle).apply()
+                showRename = false
+                AppToast.show("标题已更新")
+            }
+        )
+    }
+    if (showAdd) {
+        AddDialog(
+            onDismiss = { showAdd = false },
+            onAdd = { title, priority, due, time, repeat, note ->
+                todos.add(
+                    0, Todo(
+                        id = "t" + System.currentTimeMillis().toString(36) + (Math.random() * 1e6).toInt().toString(),
+                        title = title, priority = priority, due = due, time = time,
+                        repeat = repeat, note = note
+                    )
+                )
+                persist()
+                showAdd = false
+                AppToast.show("已添加")
+            }
+        )
+    }
+    editing?.let { todo ->
+        EditDialog(
+            todo = todo,
+            onDismiss = { editing = null },
+            onSave = { changed ->
+                val i = todos.indexOfFirst { it.id == changed.id }
+                if (i >= 0) todos[i] = changed
+                persist()
+                editing = null
+                AppToast.show("已保存")
+            },
+            onDelete = { confirmDelete = todo; editing = null }
+        )
+    }
+    confirmDelete?.let { todo ->
+        GlassConfirm(
+            title = "删除待办",
+            message = "确定删除「${todo.title.take(24)}」？删了就找不回来了。",
+            confirmText = "删除",
+            danger = true,
+            onConfirm = {
+                todos.removeAll { it.id == todo.id }
+                persist()
+                confirmDelete = null
+                AppToast.show("已删除")
+            },
+            onCancel = { confirmDelete = null }
+        )
+    }
+    if (showSettings) {
+        SettingsDialog(
+            ctx = ctx,
+            onDismiss = { showSettings = false },
+            onClearDone = {
+                val n = todos.count { it.done }
+                // ★与桌面一致：没有已完成就不动数据、只提示
+                if (n == 0) {
+                    AppToast.show("没有已完成的待办")
+                } else {
+                    todos.removeAll { it.done }
+                    persist()
+                    AppToast.show("已清除 $n 项")
+                }
+            },
+            onSynced = { list, updatedAt ->
+                todos.clear(); todos.addAll(list)
+                scope.launch(Dispatchers.IO) { TodoStore.writeMeta(ctx, updatedAt) }
+                AppToast.show("已同步 ${list.size} 条")
+            },
+            onCheckUpdate = {
+                // 手动检查：立即联网，不受 6 小时节流限制
+                scope.launch {
+                    AppToast.show("正在检查更新…")
+                    val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
+                    val u = withContext(Dispatchers.IO) {
+                        com.xixi.todo.nativeapp.data.UpdateChecker.markChecked(ctx)
+                        com.xixi.todo.nativeapp.data.UpdateChecker.check()
+                    }
+                    if (u == null) {
+                        AppToast.show("检查失败，请稍后再试")
+                    } else if (com.xixi.todo.nativeapp.data.UpdateChecker.compare(u.version, cur) > 0) {
+                        showSettings = false
+                        showUpdate = u
+                    } else {
+                        AppToast.show("已是最新版本 v$cur")
+                    }
+                }
+            },
+            onChangelog = {
+                showSettings = false
+                showChangelog = true
+            },
+            onExportBackup = {
+                val stamp = java.time.LocalDateTime.now().format(
+                    java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+                exportLauncher.launch("xixi-todo-backup-$stamp.json")
+            },
+            onImportBackup = {
+                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
+        )
+    }
+    // ★Toast 必须在所有弹窗之后绘制（最上层）—— 原来挂在内容 Box 里，
+    //   弹窗打开时 Toast 被盖住，"正在检查更新""已同步"等提示根本看不见。
+    AppToastHost()
+}
+
+private fun filterTodos(list: List<Todo>, filter: String): List<Todo> {
+    val today = java.time.LocalDate.now().toString()
+    val out = when (filter) {
+        "today" -> list.filter { !it.done && it.due == today }
+        "pending" -> list.filter { !it.done }
+        "overdue" -> list.filter { !it.done && it.due.isNotBlank() && it.due < today }
+        "done" -> list.filter { it.done }
+        else -> list
+    }
+    // ★排序与桌面 app.js sortTodos 完全一致：
+    //   置顶 → 未完成 → 手动order → 优先级三档 → 有due在前 → createdAt 降序
+    val prioOrder = mapOf("high" to 0, "medium" to 1, "low" to 2)
+    return out.sortedWith(
+        compareBy<Todo> { it.pinned.not() }          // 置顶在前
+            .thenBy { it.done }                       // 未完成在前
+            .thenBy { it.order ?: Int.MAX_VALUE }     // 手动拖拽顺序（无 order 排最后）
+            .thenBy { prioOrder[it.priority] ?: 1 }   // 高→中→低（原来中低不分档）
+            .thenBy { if (it.due.isBlank()) 1 else 0 }// 有截止日期在前
+            .thenBy { it.due }                        // 日期升序
+            .thenByDescending { it.createdAt }        // 创建时间新的在前
+    )
+}
+
+/** 背景基准形态：一份画法两处用（屏幕 Canvas spots=false + bgBackdrop spots=true）。 */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTodoBackground(
+    dark: Boolean,
+    spots: Boolean = true
+) {
+    drawRect(
+        brush = Brush.linearGradient(
+            colors = if (dark) listOf(Color(0xFF0B1120), Color(0xFF101A2E), Color(0xFF16203A))
+            else listOf(Color(0xFFF8F9FC), Color(0xFFFAFAFC), Color(0xFFF7F8FA)),
+            start = Offset(0f, 0f), end = Offset(900f, 1600f)
+        )
+    )
+    if (!spots) return
+
+    fun spot(c: Color, d: Float, left: Float, top: Float) {
+        val center = Offset(left + d / 2f, top + d / 2f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(0f to c, 0.68f to Color.Transparent),
+                center = center, radius = d / 2f
+            ),
+            radius = d / 2f, center = center
+        )
+    }
+    val w = size.width
+    val h = size.height
+    val d1 = w * 0.70f
+    spot(if (dark) Color(0xFF6366F1).copy(0.26f) else Color(0xFF60A5FA).copy(0.10f), d1, -0.14f * w, -0.16f * h)
+    val d2 = w * 0.60f
+    spot(if (dark) Color(0xFFBE185D).copy(0.24f) else Color(0xFFE0E7FF).copy(0.10f), d2, w - d2 + 0.16f * w, h - d2 + 0.14f * h)
+    val d3 = w * 0.54f
+    spot(if (dark) Color(0xFF0F766E).copy(0.22f) else Color(0xFF2DD4BF).copy(0.08f), d3, 0.32f * w, -0.20f * h)
+}

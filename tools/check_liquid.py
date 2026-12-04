@@ -1,0 +1,134 @@
+"""Liquid 硬要求静态检查 —— 对照知识库逐条验，编译通过不等于玻璃对。
+
+跑法：python tools/check_liquid.py
+"""
+
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC = ROOT / "app/src/main/java/com/xixi/todo/nativeapp"
+UI = SRC / "ui"
+LIQ = UI / "liquid"
+
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok), detail))
+
+
+def read(p):
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def func_body(text, signature):
+    """取一个 top-level 函数的函数体（靠大括号配对，不用正则猜）。"""
+    i = text.find(signature)
+    if i < 0:
+        return ""
+    start = text.find("{", i)
+    if start < 0:
+        return ""
+    depth = 0
+    for j in range(start, len(text)):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:j + 1]
+    return ""
+
+
+liquid = "".join(read(x) for x in [
+    LIQ / "LiquidGlass.kt", LIQ / "LiquidBars.kt",
+    LIQ / "LiquidStatic.kt", LIQ / "LiquidChip.kt"])
+app = read(UI / "TodoApp.kt")
+screens = read(UI / "TodoScreens.kt") + read(UI / "TodoChrome.kt")
+dialogs = read(UI / "TodoDialogs.kt")
+aurora = read(UI / "Aurora.kt")
+
+# 1. AGSL / RuntimeShader 折射链必须还在（不许偷工减料换成纯色）
+check("AGSL lens 折射调用", "lens(" in liquid and "chromaticAberration = true" in liquid)
+check("RuntimeShader 降级守卫", "lensBroken" in liquid and "gpuEffectsUsable" in liquid)
+check("blur 效果链", "blur(radius" in liquid)
+check("效果顺序 lens 先于 blur", liquid.find("lens(") < liquid.find("blur(radius"))
+check("highlight 边缘光", "Highlight(" in liquid and "intensity" in liquid)
+check("graphicsLayer 常驻", "graphicsLayer" in liquid)
+
+# 2. 不许在 liquidGlassSurface 里用 Modifier.clip（知识库铁律 3）
+#    只查玻璃本体函数体；自绘平面件 glassBar/glassStatic 的 clip 是允许的
+surface = func_body(liquid, "fun Modifier.liquidGlassSurface(")
+surface_code = "\n".join(
+    line.split("//")[0] for line in surface.split("\n")
+)  # 去掉注释：知识库里「不要套 clip」这句注释不算真代码
+check("liquidGlassSurface 内无 Modifier.clip(shape)", ".clip(shape)" not in surface_code,
+      "函数体 %d 字符" % len(surface))
+check("liquidGlassSurface 内无 clip( 修饰链", not re.search(r"\n\s*\.clip\(", surface_code))
+check("用 clipPath 绘制阶段裁剪", "clipPath" in liquid)
+
+# 3. 三层 backdrop
+check("bgBackdrop 用 CanvasBackdrop", "rememberCanvasBackdrop" in app)
+check("contentBackdrop 用 LayerBackdrop", "rememberLayerBackdrop" in app)
+_overlay_src = read(UI / "GlassOverlay.kt") + read(UI / "GlassOverlayBody.kt")
+check("三层 backdrop 结构",
+      all(k in app for k in ("rememberCanvasBackdrop", "rememberLayerBackdrop"))
+      and "pageBackdrop" in _overlay_src
+      and "LocalContentBackdrop" in _overlay_src,
+      "bg + content + dialog 三层都在")
+check("背景基准形态与 Aurora 同源", "drawTodoBackground" in app and "AuroraLayer" in app)
+check("内容层宿主 LiquidBackdropHost", "LiquidBackdropHost" in app)
+# 浮层（顶栏/底栏）在 Host 闭合之后才出现 —— 兄弟节点
+host_start = app.find("LiquidBackdropHost(")
+float_start = app.find("TopBar(")
+# Host 自身在 170 行开始，浮层调用必须在它之后；且两者都在同一个 Box 内（缩进层级相同为兄弟）
+check("浮层是 Host 的兄弟节点", host_start > 0 and float_start > host_start,
+      "host=%d float=%d" % (host_start, float_start))
+check("浮层在 Host 闭合之后", float_start > app.find("// ★浮层"))
+check("弹窗自带 backdrop",
+      "GlassOverlay" in dialogs
+      and "dialogBackdrop" in read(UI / "GlassOverlay.kt")
+      and "LocalContentBackdrop" in read(UI / "GlassOverlayBody.kt"))
+
+# 4. 光斑：只动 graphicsLayer，不重绘
+check("Aurora 用 graphicsLayer 平移缩放", "graphicsLayer" in aurora)
+check("Aurora 三颗光斑", aurora.count("Spot(") >= 3)
+check("周期互质 4.4/4.8/3.6", "4.4" in aurora and "4.8" in aurora and "3.6" in aurora)
+
+# 5. 平面按钮 + 设计档位
+check("按钮走 GlassButton", "GlassButton(" in dialogs)
+check("卡片走 glassStatic", "glassStatic(" in screens)
+check("设计档位 Radii", "Radii." in screens or "Radii." in dialogs)
+check("顶栏有高度 + 羽化", "height(54.dp)" in screens and ("height(18.dp)" in screens or "solidPart + 18.dp" in screens), "54dp 顶栏 + 18dp 羽化(渐变蒙版)")
+check("底栏真折射玻璃", "liquidGlassSurface(" in screens and "depth = true" in screens and "glassPill()" in screens, "底栏用 depth 真折射 + 独立胶囊")
+check("安全点击", "safeClickable" in screens)
+
+# 6. 四段式版本号
+gradle = read(ROOT / "app/build.gradle.kts")
+check("四段式版本号(vc直接映射)", 'versionName = "1.${(vc / 121) % 11}' in gradle and "val vc =" in gradle, "vc=N 对应版本名末位N")
+check("只改 versionCode 一处", gradle.count("val vc =") == 1)
+
+# 7. WebDAV 入口
+sync = read(SRC / "data/TodoSync.kt")
+secret = read(SRC / "data/SecretBox.kt")
+check("WebDAV BasicAuth", "Credentials.basic" in sync)
+check("MKCOL 建目录", "MKCOL" in sync)
+check("设置页地址输入", "服务器地址" in dialogs)
+check("设置页账号输入", "账号（邮箱）" in dialogs)
+check("设置页密码输入", "应用密码（不是登录密码）" in dialogs)
+check("Keystore 加密密码", "SecretBox" in sync and "KeyGenParameterSpec" in secret)
+check("云端文件名与桌面版同名", '"todos.json"' in sync)
+
+# 8. 数据字段对齐桌面版
+store = read(SRC / "data/TodoStore.kt")
+for field in ("pinned", "order", "doneCount", "lastDoneAt", "createdAt", "repeat", "priority"):
+    check(f"字段对齐 {field}", f'"{field}"' in store)
+
+bad = [r for r in results if not r[1]]
+for name, ok, detail in results:
+    print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))
+print()
+print(f"{len(results) - len(bad)}/{len(results)} 通过")
+sys.exit(1 if bad else 0)
