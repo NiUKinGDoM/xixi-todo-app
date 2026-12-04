@@ -11,6 +11,8 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.2.8", "2026-12-04",
+            fixed = listOf("胶囊折射歪：镜像层补 panelOffset 跟手位移、图文布局与实体层对齐")),
         VersionNote("v1.0.2.7", "2026-12-04",
             added = listOf("进软件自动检测更新（去掉 6 小时节流）"),
             fixed = listOf("软件内更新日志补齐 v1.0.2.3~v1.0.2.6")),

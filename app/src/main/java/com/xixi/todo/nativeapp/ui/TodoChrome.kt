@@ -470,9 +470,14 @@ fun BottomBar(
             // ★低版本/软件渲染直接跳过整层，只留可见图标（不闪退）
             if (com.xixi.todo.nativeapp.ui.liquid.LiquidGlass.gpuEffectsUsable && bd != null) {
             Row(
-                Modifier.fillMaxSize()
+                Modifier.fillMaxWidth()
+                    .height(barHeight - pad)
+                    .padding(horizontal = pad)
                     .alpha(0f)
                     .layerBackdrop(tabsBackdrop)
+                    // ★★官方这一行是关键：镜像层跟着整条底栏一起位移。
+                    //   缺了它，拖动时镜像内容停在原地、胶囊却移走了 ⇒ 折射"歪"。
+                    .graphicsLayer { translationX = panelOffset }
                     .drawBackdrop(
                         backdrop = pageBd,
                         shape = { androidx.compose.foundation.shape.RoundedCornerShape(50) },
@@ -489,9 +494,10 @@ fun BottomBar(
                             TodoIcon(icons[i], null, tint = AccentIndigo,
                                 modifier = Modifier.size(22.dp))
                             Spacer(Modifier.height(2.dp))
+                            // ★必须与可见图标层完全同布局（字号/行高/间距），
+                            //   否则镜像和实体的图文位置错开 ⇒ 折射看着"歪"。
                             Text(labels[i], color = AccentIndigo,
-                                fontSize = Type.CAPTION, fontWeight = FontWeight.Bold,
-                                maxLines = 1, softWrap = false)
+                                fontSize = Type.TINY, maxLines = 1, softWrap = false)
                         }
                     }
                 }
