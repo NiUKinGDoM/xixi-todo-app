@@ -428,8 +428,9 @@ fun BottomBar(
             val tabWDp = ((safeW - pad * 2) / keys.size).coerceAtLeast(0.dp)
             val tabW = with(density) { tabWDp.toPx() }.coerceAtLeast(1f)
             val padPx = with(density) { pad.toPx() }
-            // 胶囊尺寸：每格宽/条高各内缩 2*pad ⇒ 四周留白一致、更圆润
-            val pillWDp = (tabWDp - pad * 2).coerceAtLeast(0.dp)
+            // ★官方：胶囊在 padding(4dp) 坐标系里占满一格(tabWidth)，
+            //   不再额外内缩 pad —— 否则胶囊中心偏左 4dp，图标看着不居中。
+            val pillWDp = tabWDp
             val pillHDp = (barHeight - pad * 2).coerceAtLeast(0.dp)
             val maxPanelShift = with(density) { 4.dp.toPx() }
             val panelFraction = if (safeW.value > 0f) (panelShift.value / (safeW.value * density.density)).coerceIn(-1f, 1f) else 0f
@@ -482,6 +483,8 @@ fun BottomBar(
                 Modifier.fillMaxWidth()
                     .height(barHeight - pad * 2)
                     .padding(horizontal = pad)
+                    // ★镜像层 y 要等于胶囊 y(padPx)，否则镜像底边露出来变成一条横线
+                    .offset { IntOffset(0, padPx.roundToInt()) }
                     .alpha(0f)
                     .layerBackdrop(tabsBackdrop)
                     .graphicsLayer { translationX = panelOffset }

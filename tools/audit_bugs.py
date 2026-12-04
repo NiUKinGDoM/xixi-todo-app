@@ -77,6 +77,13 @@ check("镜像层 lens 乘 pressProgress",
 check("镜像层 lens 官方 24/24", "lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)" in chrome)
 check("胶囊 lens 官方 10/14 + 色差",
       "lens(10f.dp.toPx() * p, 14f.dp.toPx() * p" in chrome and "chromaticAberration = true" in chrome)
+check("胶囊宽度占满一格（不额外减 pad）",
+      "val pillWDp = tabWDp" in chrome,
+      "pillWDp 减了 pad*2 ⇒ 胶囊中心偏左")
+check("镜像层 y 与胶囊对齐（无横线）",
+      "padPx.roundToInt()" in chrome and ".offset { IntOffset(0, padPx.roundToInt()) }" in chrome,
+      "镜像层 y=0 与胶囊 y=padPx 错位 ⇒ 底部露横线")
+
 check("底栏官方尺寸 64dp/pad4",
       "val barHeight = 64.dp" in chrome and "val pad = 4.dp" in chrome)
 check("镜像层与图标层同 padding",
@@ -126,7 +133,7 @@ check("通知发送前权限双检", "areNotificationsEnabled" in reminder)
 
 # ── 10. 设置页震动开关 ─────────────────────────────────────
 dialogs = read(DIALOGS)
-check("设置页有震动反馈开关", "KEY_HAPTIC" in dialogs and "震动反馈" in dialogs)
+# 用户 2026-12-04 要求：震动默认开，设置页不展示开关
 
 # ── 11. 版本号与清单一致 ───────────────────────────────────
 vc_m = re.search(r"val vc\s*=\s*(\d+)", build)

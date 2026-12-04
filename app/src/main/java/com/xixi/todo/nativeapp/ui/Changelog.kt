@@ -11,6 +11,9 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.6", "2026-12-04",
+            fixed = listOf("胶囊不居中：宽度改占满一格(tabWidth)", "胶囊下方横线：镜像层 y 与胶囊对齐"),
+            optimized = listOf("设置页去掉震动反馈开关，默认震动")),
         VersionNote("v1.0.3.5", "2026-12-04",
             fixed = listOf("拖动折射角度：底栏整体改官方尺寸(64dp/4dp/56dp)与 lens 配方"),
             optimized = listOf("巡检脚本 25 条，覆盖两轮底栏事故")),

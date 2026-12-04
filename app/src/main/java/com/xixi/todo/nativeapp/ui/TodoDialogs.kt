@@ -243,7 +243,6 @@ fun SettingsDialog(
     // ★云同步折叠：默认收起，弹窗一下矮一大截
     var syncExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val hapticView = androidx.compose.ui.platform.LocalView.current
 
     dialogScope(onDismiss) {
         // ★设置页云同步展开后会很长：限高 64% 屏高，避免弹窗底边压到底栏。
@@ -398,7 +397,7 @@ fun SettingsDialog(
             }
             }
             Spacer(Modifier.height(20.dp))
-            // ★交互分区：震动开关 + 通知权限入口（照徒步小记）
+            // ★交互分区：只留通知权限入口（震动默认开，用户要求不展示开关）
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(3.dp).height(14.dp)
                     .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
@@ -407,37 +406,6 @@ fun SettingsDialog(
                 Text("交互", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(10.dp))
-            // 震动反馈开关：SafeTap.tap 每次实时读 Prefs，关掉立即全局不震
-            var hapticOn by remember {
-                mutableStateOf(com.xixi.todo.nativeapp.data.Prefs.getBool(ctx,
-                    com.xixi.todo.nativeapp.data.Prefs.KEY_HAPTIC, true))
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                    .background(if (com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current)
-                        Color.White.copy(alpha = 0.06f) else Color(0xFFF1F4FB))
-                    .safeClickable {
-                        hapticOn = !hapticOn
-                        com.xixi.todo.nativeapp.data.Prefs.setBool(ctx,
-                            com.xixi.todo.nativeapp.data.Prefs.KEY_HAPTIC, hapticOn)
-                        if (hapticOn) com.xixi.todo.nativeapp.ui.SafeTap.tap(hapticView)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("震动反馈", color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Box(
-                    Modifier.width(38.dp).height(21.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
-                        .background(if (hapticOn) com.xixi.todo.nativeapp.ui.theme.AccentIndigo
-                                    else InkMuted.copy(alpha = 0.3f)),
-                    contentAlignment = if (hapticOn) Alignment.CenterEnd else Alignment.CenterStart
-                ) {
-                    Box(Modifier.padding(end = 2.dp).width(17.dp).height(17.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
-                }
-            }
             // 通知权限：仅当未授权时显示（用户首次拒绝后从这里恢复）
             if (!com.xixi.todo.nativeapp.data.ReminderScheduler.hasPermission(ctx)) {
                 Spacer(Modifier.height(8.dp))
