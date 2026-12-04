@@ -11,6 +11,12 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.5", "2026-12-04",
+            fixed = listOf("拖动折射角度：底栏整体改官方尺寸(64dp/4dp/56dp)与 lens 配方"),
+            optimized = listOf("巡检脚本 25 条，覆盖两轮底栏事故")),
+        VersionNote("v1.0.3.4", "2026-12-04",
+            fixed = listOf("胶囊 blur 把图标文字糊成色块：去掉 blur，靠高光与底色保留玻璃感"),
+            optimized = listOf("新增 22 条回归 bug 静态巡检脚本，防止历史坑复发")),
         VersionNote("v1.0.3.3", "2026-12-04",
             fixed = listOf("收不到更新：jsDelivr 缓存污染，raw 直连源恢复为第一优先级")),
         VersionNote("v1.0.3.2", "2026-12-04",

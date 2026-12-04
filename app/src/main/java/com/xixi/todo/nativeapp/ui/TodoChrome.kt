@@ -373,8 +373,10 @@ fun BottomBar(
     val pageBd = bd ?: rememberLayerBackdrop()
     val combinedBd = rememberCombinedBackdrop(pageBd, tabsBackdrop)
 
-    val barHeight = 62.dp
-    val pad = 6.dp
+    // ★照官方 LiquidBottomTabs：条高 64dp、四周 padding 4dp ⇒ 胶囊 56dp 高。
+    //   之前 62dp/pad6 是自造尺寸，和官方 lens(10,14)/(24,24) 的折射量级不匹配。
+    val barHeight = 64.dp
+    val pad = 4.dp
 
     val liveIdx by rememberUpdatedState(idx)
     val liveLast by rememberUpdatedState(lastIndex)
@@ -422,8 +424,8 @@ fun BottomBar(
 
         BoxWithConstraints(Modifier.fillMaxWidth().height(barHeight)) {
             val safeW = if (maxWidth.value.isFinite()) maxWidth else 0.dp
-            // 每格宽度 = 整条均分（胶囊要在每格里居中内缩，所以这里不减 pad）
-            val tabWDp = (safeW / keys.size).coerceAtLeast(0.dp)
+            // ★官方：tabWidth = (maxWidth - 8dp) / tabsCount（左右各 4dp padding）
+            val tabWDp = ((safeW - pad * 2) / keys.size).coerceAtLeast(0.dp)
             val tabW = with(density) { tabWDp.toPx() }.coerceAtLeast(1f)
             val padPx = with(density) { pad.toPx() }
             // 胶囊尺寸：每格宽/条高各内缩 2*pad ⇒ 四周留白一致、更圆润
@@ -465,7 +467,7 @@ fun BottomBar(
                         try {
                             vibrancy()
                             blur(2f.dp.toPx() * p)
-                            lens(10f.dp.toPx() * p, 10f.dp.toPx() * p)
+                            lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)
                         } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
                     }
                 }
@@ -477,9 +479,12 @@ fun BottomBar(
                 //   抄官方的 height(barHeight-pad)+padding(pad) 在官方(64dp条/pad4)成立，
                 //   我们这边条高62dp/pad6 → 镜像中心上移3dp、右移6dp，折射就"歪"。
                 //   改成 fillMaxSize() 与实体层③完全重合，去掉 padding 和 panelOffset。
-                Modifier.fillMaxSize()
+                Modifier.fillMaxWidth()
+                    .height(barHeight - pad * 2)
+                    .padding(horizontal = pad)
                     .alpha(0f)
                     .layerBackdrop(tabsBackdrop)
+                    .graphicsLayer { translationX = panelOffset }
                     .drawBackdrop(
                         backdrop = pageBd,
                         shape = { androidx.compose.foundation.shape.RoundedCornerShape(50) },
@@ -508,7 +513,8 @@ fun BottomBar(
             } // if (gpuEffectsUsable)
 
             // ③ 图标 + 文字 + 拖动切换
-            Row(Modifier.fillMaxSize().pointerInput(tabW) {
+            // ★官方：镜像层与 content 都 padding(4dp)，同坐标系才不会折射错位
+            Row(Modifier.fillMaxSize().padding(horizontal = pad).pointerInput(tabW) {
                 detectDragGestures(
                     onDragStart = {
                         // ★按压震动默认开：统一走 SafeTap（尊重「震动反馈」开关，默认 true），
@@ -625,6 +631,8 @@ fun BottomBar(
             Box(Modifier
                 .offset {
                     IntOffset(
+                        // ★BoxWithConstraints 无 padding，胶囊 offset 要自己加 padPx
+                        //   才能和 padding(4dp) 的镜像层/图标层对齐。
                         (indicator.value * tabW + padPx).roundToInt(),
                         padPx.roundToInt()
                     )
@@ -650,9 +658,12 @@ fun BottomBar(
                         val p = pressProgress
                         try {
                             vibrancy()
-                            blur(6f.dp.toPx())
-                            // 按住才叠加边缘折射（中间平、两边弯，照官方配方）
-                            if (p > 0.01f) lens(10f.dp.toPx() * p, 14f.dp.toPx() * p)
+                            // ★不能 blur：胶囊画在图标上层，blur 会把图标文字整个糊成色块
+                            //   （真机截图证实）。玻璃质感靠常驻高光 + veil 底色表达。
+                            // ★官方胶囊原配方：lens(10dp*p, 14dp*p, chromaticAberration=true)
+                            //   镜像层是 24/24 —— 两层比例本就不同，这是官方设计，不是 bug。
+                            if (p > 0.01f) lens(10f.dp.toPx() * p, 14f.dp.toPx() * p,
+                                chromaticAberration = true)
                         } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
                     },
                     highlight = {
