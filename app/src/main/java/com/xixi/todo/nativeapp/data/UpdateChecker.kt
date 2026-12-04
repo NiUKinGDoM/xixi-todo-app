@@ -69,7 +69,13 @@ object UpdateChecker {
         val local = currentVersion()
         var sawCurrent = false
         val stamp = System.currentTimeMillis() / 3_600_000L
-        val urls = VERSION_HOSTS.map {
+        // ★★raw 直连排第一：2026-12-04 事故——jsDelivr 三节点 returned
+        //   1.0.2.7 / 1.0.3.2 / 1.0.3.1 三个不同版本，purge 后 cdn/gcore 仍停在 1.0.3.1。
+        //   手机若恰好 fastly 不通 + GitHub API 国内不通 ⇒ 用户永远收不到更新。
+        //   raw 直连是唯一"永远准"的源，volatile 时间戳绕缓存。
+        val urls = listOf(
+            "https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json?t=$stamp"
+        ) + VERSION_HOSTS.map {
             "https://$it/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json?t=$stamp"
         }
 

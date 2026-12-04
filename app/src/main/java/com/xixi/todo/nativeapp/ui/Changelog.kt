@@ -11,6 +11,8 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.3", "2026-12-04",
+            fixed = listOf("收不到更新：jsDelivr 缓存污染，raw 直连源恢复为第一优先级")),
         VersionNote("v1.0.3.2", "2026-12-04",
             added = listOf("通知点击直接打开 App、设置页震动开关与通知权限入口"),
             fixed = listOf("胶囊默认玻璃质感丢失：静止时三层全关，已恢复固定模糊与高光"),
