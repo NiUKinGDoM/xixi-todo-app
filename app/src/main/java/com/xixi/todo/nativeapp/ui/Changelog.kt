@@ -11,6 +11,9 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.1", "2026-12-04",
+            added = listOf("更新功能完全对齐徒步小记：签名校验、断点续传状态机、串行节点、version.json 新结构"),
+            optimized = listOf("下载状态应用级保存，关弹窗仍在跑；校验通过自动拉起安装器")),
         VersionNote("v1.0.3.0", "2026-12-04",
             added = listOf("更新功能照徒步小记改：弹窗样式、日志折叠、离线判断、浏览器下载兜底"),
             fixed = listOf("胶囊折射歪：镜像层与实体图标层几何完全对齐", "列表滚动卡顿"),

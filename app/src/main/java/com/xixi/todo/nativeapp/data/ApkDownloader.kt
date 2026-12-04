@@ -1,122 +1,191 @@
 package com.xixi.todo.nativeapp.data
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.io.RandomAccessFile
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * APK 应用内下载：自动测速选最快镜像 + Range 断点续传 + 进度回调。
+ * APK 应用内更新（照徒步小记 ApkDownloader）：
+ *   下载（镜像串行、断点续传）→ 校验（包名 + 签名 SHA-256）→ 拉起系统安装器。
  *
- * 断点策略：下载到 `filesDir/update/pending.apk.part`，下次下载先发 `Range: bytes=N-`，
- * 服务端返回 206 就续写、返回 200 就从头覆盖。校验 ETag/Last-Modified 变了就废弃旧分片，
- * 避免把新旧两个版本的 APK 拼在一起（那会装出坏包）。
+ * ★状态用 StateFlow 而不是 Composable 里的 remember：
+ *   用户点下载后可能关弹窗、切页面、锁屏，下载必须在应用级继续，回来还在跑。
  */
 object ApkDownloader {
-    data class Progress(val downloaded: Long, val total: Long, val percent: Int)
-    data class Result(val ok: Boolean, val file: File?, val msg: String)
 
-    private const val DIR = "update"
-    private const val PART = "pending.apk.part"
-    private const val META = "pending.meta"   // 存 url|etag|lastModified|length
+    sealed class State {
+        object Idle : State()
+        /** total <= 0 = 服务端没给长度，UI 只显示已下载大小 */
+        data class Downloading(val done: Long, val total: Long) : State()
+        data class Installing(val version: String) : State()
+        /** 下完校验通过但还没装（用户拒了安装界面 / 需先授权未知来源） */
+        data class Ready(val path: String, val version: String) : State()
+        /** reason 是给用户看的中文原因 */
+        data class Failed(val reason: String) : State()
+    }
 
-    private fun client(timeout: Int = 20) = OkHttpClient.Builder()
-        .connectTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        .readTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        .build()
+    private const val DIR = "downloads"
+    private const val FILE_NAME = "xixi-todo-android.apk"
+    private const val PART = "xixi-todo-android.apk.part"
+    private const val META = "pending.meta"   // url|etag|lastModified|length
+
+    private val _state = MutableStateFlow<State>(State.Idle)
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private var readyVersion = ""
+
+    /** 镜像优先、官方直链永远最后兜底。串行，不测速（照徒步小记）。 */
+    private val MIRRORS = listOf("https://gh-proxy.com/", "https://gh.xmly.dev/")
+
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     private fun dir(ctx: Context): File =
-        File(ctx.filesDir, DIR).apply { if (!exists()) mkdirs() }
+        File(ctx.cacheDir, DIR).apply { if (!exists()) mkdirs() }
 
-    /**
-     * 并行测三个镜像的响应速度，选最快的一个。
-     * 用 HEAD（不下载 body），8 秒超时；全失败就按顺序返回第一个。
-     */
-    suspend fun pickFastest(urls: List<String>): String = withContext(Dispatchers.IO) {
-        if (urls.size <= 1) return@withContext urls.firstOrNull() ?: ""
-        val jobs = urls.map { url ->
-            async(Dispatchers.IO) {
-                // ★用 Range GET 实测前 256KB 的吞吐，而不是 HEAD：
-                //   HEAD 只测握手，这些代理握手都快、GET 却只有 40KB/s，
-                //   用 HEAD 选出来的"最快"节点实际下载照样慢。
-                val t0 = System.currentTimeMillis()
-                try {
-                    val req = Request.Builder().url(url)
-                        .header("Range", "bytes=0-262143")
-                        .build()
-                    client(12).newCall(req).execute().use { r ->
-                        if (r.isSuccessful || r.code == 206) {
-                            val bytes = r.body?.byteStream()?.use { input ->
-                                val buf = ByteArray(16 * 1024)
-                                var total = 0L
-                                while (total < 256 * 1024) {
-                                    val n = input.read(buf)
-                                    if (n <= 0) break
-                                    total += n
-                                }
-                                total
-                            } ?: 0L
-                            // 字节数/耗时 = 吞吐；读不到数据视为不可用
-                            if (bytes < 1024) Long.MAX_VALUE to url
-                            else (System.currentTimeMillis() - t0) * 1024 / (bytes / 1024 + 1) to url
-                        } else Long.MAX_VALUE to url
-                    }
-                } catch (t: Throwable) {
-                    android.util.Log.w("ApkDownloader", "测速失败 $url", t)
-                    Long.MAX_VALUE to url
+    // ══════════════════════════════════════════════════════════
+    //  对外接口
+    // ══════════════════════════════════════════════════════════
+
+    /** 开始下载，校验通过后自动拉起安装器 */
+    fun start(ctx: Context, url: String, version: String) {
+        val cached = cachedApk(ctx)
+        if (cached != null && readyVersion == version && _state.value is State.Ready) {
+            install(ctx.applicationContext, cached, version)
+            return
+        }
+        if (job?.isActive == true) return
+
+        _state.value = State.Downloading(0, -1)
+        job = scope.launch {
+            try {
+                val file = download(ctx.applicationContext, url)
+                if (file == null) {
+                    _state.value = State.Failed("下载失败，请检查网络后重试")
+                    return@launch
                 }
+                val problem = verify(ctx.applicationContext, file)
+                if (problem != null) {
+                    Log.w("todo", "更新包校验未通过：$problem")
+                    runCatching { file.delete() }
+                    _state.value = State.Failed(problem)
+                    return@launch
+                }
+                readyVersion = version
+                _state.value = State.Ready(file.absolutePath, version)
+                withContext(Dispatchers.Main) { install(ctx.applicationContext, file, version) }
+            } catch (e: Throwable) {
+                Log.e("todo", "下载更新失败", e)
+                _state.value = State.Failed("下载失败：${e.message ?: "未知原因"}")
             }
         }
-        jobs.awaitAll().minByOrNull { it.first }?.second ?: urls.first()
     }
 
-    /** 清掉旧的断点缓存（版本变了 / 手动重试时用）。 */
-    fun clearPartial(ctx: Context) {
-        File(dir(ctx), PART).delete()
-        File(dir(ctx), META).delete()
+    fun installCached(ctx: Context, version: String) {
+        val f = cachedApk(ctx)
+        if (f == null) {
+            _state.value = State.Failed("安装包已失效，请重新下载")
+            return
+        }
+        install(ctx, f, version)
     }
 
-    /**
-     * 下载 APK。onProgress 在 IO 线程回调，调用方切主线程更新 UI。
-     */
-    suspend fun download(
-        ctx: Context,
-        url: String,
-        onProgress: (Progress) -> Unit
-    ): Result = withContext(Dispatchers.IO) {
-        val part = File(dir(ctx), PART)
-        val metaFile = File(dir(ctx), META)
+    fun reset() {
+        job?.cancel()
+        job = null
+        readyVersion = ""
+        _state.value = State.Idle
+    }
 
-        // 读上次的断点元信息：url|etag|lastModified|length
+    fun clearCache(ctx: Context) {
+        runCatching { cachedApk(ctx)?.delete() }
+        readyVersion = ""
+    }
+
+    fun cachedApk(ctx: Context): File? {
+        val f = File(dir(ctx), FILE_NAME)
+        return if (f.exists() && f.length() > 1024 * 1024) f else null
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  下载
+    // ══════════════════════════════════════════════════════════
+
+    /** 镜像串行 → 官方直链兜底。任一成功即返回。 */
+    private fun download(ctx: Context, url: String): File? {
+        if (url.isBlank()) return null
+        val path = url.removePrefix("https://").removePrefix("http://")
+        val candidates = ArrayList<String>(MIRRORS.size + 1)
+        MIRRORS.forEach { candidates.add(it + path) }
+        candidates.add(url)
+
+        for ((i, c) in candidates.withIndex()) {
+            val tag = if (i < MIRRORS.size) "镜像${i + 1}" else "官方直链"
+            Log.i("todo", "尝试下载（$tag）")
+            val f = tryDownload(ctx, c)
+            if (f != null) return f
+            Log.w("todo", "$tag 失败，换下一个源")
+        }
+        return null
+    }
+
+    /** 单源下载：断点续传 + ETag/Content-Range 一致性校验 */
+    private fun tryDownload(ctx: Context, url: String): File? {
+        val d = dir(ctx)
+        val part = File(d, PART)
+        val target = File(d, FILE_NAME)
+        val metaFile = File(d, META)
+        runCatching { target.delete() }
+
         val old = if (metaFile.exists()) metaFile.readText().split("|") else emptyList()
         val sameSource = old.size >= 4 && old[0] == url
-        var resumeFrom = if (sameSource && part.exists()) part.length() else 0L
+        var have = if (sameSource && part.exists()) part.length() else 0L
 
-        val rb = Request.Builder().url(url)
-        if (resumeFrom > 0) rb.header("Range", "bytes=$resumeFrom-")
-        val req = rb.build()
-
+        var resp: okhttp3.Response? = null
         try {
-            client(30).newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    return@withContext Result(false, null, "HTTP ${resp.code}")
-                }
-                val body = resp.body ?: return@withContext Result(false, null, "空响应")
-                val etag = resp.header("ETag") ?: ""
-                val lastMod = resp.header("Last-Modified") ?: ""
+            val rb = Request.Builder().url(url)
+                .header("User-Agent", "XiXiTodo/${com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME}")
+            if (have > 0) rb.header("Range", "bytes=$have-")
+            resp = client.newCall(rb.build()).execute()
 
-                // ★解析 Content-Range: bytes N-M/L —— 拿真实起点和总长。
-                //   镜像可能忽略 Range 却仍回 206（从 0 开始），不校验就 append → 拼出坏 APK。
-                val range = resp.header("Content-Range")
-                var rangeStart = -1L
-                var rangeTotal = -1L
-                if (range != null && range.startsWith("bytes ")) {
+            val resumed = have > 0 && resp.code == 206
+            if (!resp.isSuccessful) return null
+            val body = resp.body ?: return null
+
+            // 解析 Content-Range: bytes N-M/L，防镜像忽略 Range 却回 206 拼坏包
+            val etag = resp.header("ETag") ?: ""
+            val lastMod = resp.header("Last-Modified") ?: ""
+            var rangeStart = -1L
+            var rangeTotal = -1L
+            resp.header("Content-Range")?.let { range ->
+                if (range.startsWith("bytes ")) {
                     val spec = range.removePrefix("bytes ").trim()
                     val slash = spec.indexOf('/')
                     if (slash > 0) {
@@ -124,64 +193,123 @@ object ApkDownloader {
                         rangeTotal = spec.substring(slash + 1).toLongOrNull() ?: -1L
                     }
                 }
-
-                // 服务端换了文件 / 校验头为空 / 206 起点对不上 → 废弃旧分片从头下。
-                // ★原来的坑：etag/lastMod 都为空时校验失效，新旧 APK 会被拼在一起。
-                val noValidator = etag.isBlank() && lastMod.isBlank()
-                val validatorChanged = sameSource && resumeFrom > 0 &&
-                    (noValidator || etag != old[1] || lastMod != old[2])
-                val rangeMismatch = resp.code == 206 && resumeFrom > 0 &&
-                    rangeStart >= 0 && rangeStart != resumeFrom
-                if (validatorChanged || rangeMismatch) {
-                    resumeFrom = 0
-                    part.delete()
-                }
-
-                val total = when {
-                    rangeTotal > 0 -> rangeTotal
-                    resp.code == 206 -> resumeFrom + (body.contentLength().takeIf { it > 0 } ?: 0L)
-                    else -> body.contentLength().takeIf { it > 0 } ?: -1L
-                }
-                // ★不因 chunked（contentLength=-1）直接判失败：流式下完再用实际长度兜底
-                if (total <= 0 && resp.code == 200) {
-                    android.util.Log.w("ApkDownloader", "无 Content-Length，按流式下载")
-                }
-
-                val appending = resp.code == 206 && resumeFrom > 0
-                RandomAccessFile(part, if (appending) "rw" else "rw").use { raf ->
-                    if (!appending) raf.setLength(0) else raf.seek(resumeFrom)
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(64 * 1024)
-                        var n: Int
-                        var done = resumeFrom
-                        var lastReport = 0L
-                        while (input.read(buf).also { n = it } != -1) {
-                            raf.write(buf, 0, n)
-                            done += n
-                            val now = System.currentTimeMillis()
-                            if (now - lastReport > 120) {
-                                lastReport = now
-                                val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                                onProgress(Progress(done, if (total > 0) total else done, pct))
-                            }
-                        }
-                        onProgress(Progress(done, if (total > 0) total else done,
-                            if (total > 0) 100 else 0))
-                    }
-                }
-                // 写完才记元信息，避免中途失败留下"以为能续"的脏分片
-                metaFile.writeText("$url|$etag|$lastMod|${part.length()}")
-                if (part.length() < 1024 * 1024) {
-                    return@withContext Result(false, null, "下载文件过小，可能不是 APK")
-                }
-                val apk = File(dir(ctx), "xixi-todo-android.apk")
-                if (apk.exists()) apk.delete()
-                if (!part.renameTo(apk)) return@withContext Result(false, null, "保存 APK 失败")
-                Result(true, apk, "下载完成")
             }
-        } catch (t: Throwable) {
-            android.util.Log.w("ApkDownloader", "下载失败", t)
-            Result(false, null, "下载失败：${t.message ?: "未知错误"}")
+            val noValidator = etag.isBlank() && lastMod.isBlank()
+            val validatorChanged = sameSource && have > 0 &&
+                (noValidator || etag != old[1] || lastMod != old[2])
+            val rangeMismatch = resumed && rangeStart >= 0 && rangeStart != have
+            if (validatorChanged || rangeMismatch) {
+                have = 0
+                runCatching { part.delete() }
+            }
+
+            val remain = body.contentLength()
+            val total = when {
+                rangeTotal > 0 -> rangeTotal
+                resumed && remain > 0 -> have + remain
+                else -> remain
+            }
+            var done = if (resumed && have > 0) have else 0L
+            if (done == 0L) runCatching { part.delete() }
+
+            var lastNotify = 0L
+            FileOutputStream(part, /* append = */ done > 0).use { out ->
+                body.byteStream().use { input ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        val now = System.currentTimeMillis()
+                        // 300ms 限频，避免每帧 StateFlow 刷 UI
+                        if (now - lastNotify > 300) {
+                            lastNotify = now
+                            _state.value = State.Downloading(done, total)
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            _state.value = State.Downloading(done, total)
+            // 元信息写完才认这份分片
+            metaFile.writeText("$url|$etag|$lastMod|${part.length()}")
+            if (part.length() < 1024 * 1024) {
+                runCatching { part.delete() }
+                return null
+            }
+            if (!part.renameTo(target)) {
+                runCatching { part.delete() }
+                return null
+            }
+            return target
+        } catch (e: Throwable) {
+            // ★不删 .part —— 留着下次续传
+            Log.w("todo", "下载中断（保留 ${part.length()} 字节待续传）：${e.message}")
+            return null
+        } finally {
+            runCatching { resp?.close() }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  校验 + 安装
+    // ══════════════════════════════════════════════════════════
+
+    /** 返回 null = 通过；否则返回给用户看的中文原因 */
+    private fun verify(ctx: Context, apk: File): String? {
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        }
+        val info = ctx.packageManager.getPackageArchiveInfo(apk.absolutePath, flags)
+            ?: return "安装包已损坏，请重新下载"
+        if (info.packageName != ctx.packageName) return "安装包不是本应用，已丢弃"
+
+        val sig = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.firstOrNull()
+        } else {
+            @Suppress("DEPRECATION") info.signatures?.firstOrNull()
+        } ?: return "安装包没有签名，已丢弃"
+
+        val sha = try {
+            MessageDigest.getInstance("SHA-256")
+                .digest(sig.toByteArray())
+                .joinToString("") { b -> "%02x".format(b) }
+        } catch (e: Throwable) {
+            return "安装包签名无法校验"
+        }
+        return if (sha.equals(IntegrityPin.CERT_SHA256, ignoreCase = true)) null
+        else "安装包签名与本应用不一致，已丢弃"
+    }
+
+    /** 拉起系统安装器（Android 不允许静默安装） */
+    private fun install(ctx: Context, apk: File, version: String) {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
+                _state.value = State.Ready(apk.absolutePath, version)
+                try {
+                    ctx.startActivity(
+                        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + ctx.packageName))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (t: Throwable) {
+                    Log.w("todo", "打不开未知来源设置页", t)
+                }
+                return
+            }
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", apk)
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+            _state.value = State.Installing(version)
+        } catch (e: Throwable) {
+            Log.e("todo", "拉起安装器失败", e)
+            _state.value = State.Failed("无法打开安装界面，请检查系统权限")
         }
     }
 }

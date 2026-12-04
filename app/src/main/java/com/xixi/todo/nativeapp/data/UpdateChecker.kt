@@ -1,125 +1,188 @@
 package com.xixi.todo.nativeapp.data
 
 import android.content.Context
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * 手机版更新检测 —— 对齐桌面版的多源并行取最高版本。
- * 版本源：仓库根目录 version-android.json（与桌面 version.json 并列）。
- * 手机版本号是四段式 1.0.0.9，逐段比较，不能当浮点/普通字符串比。
+ * 检查更新（照徒步小记 Updater 的节点策略）：
+ *   ① jsDelivr 三节点串行读 version.json，谁给出比本机新的版本就立刻信；
+ *      明显比本机旧的（缓存脏）跳过，绝不据此判"已是最新"。
+ *   ② 全失败/全脏 → GitHub API 发布列表兜底。
+ *
+ * version.json 字段：tag / version / apk / url / notes / published
  */
 object UpdateChecker {
-    private const val PREFS = "xixi_todo_prefs"
-    private const val KEY_LAST_CHECK = "update_last_check"
-    private const val KEY_SKIP = "update_skip_version"
-    private const val MIN_INTERVAL = 6 * 60 * 60 * 1000L  // 自动检查 6 小时一次
 
-    data class Update(
-        val version: String,
-        val notes: String,
-        val apk: String,
-        val code: Int
+    data class Release(
+        val tag: String,
+        val apkUrl: String,
+        val name: String,
+        val body: String,
+        val isBeta: Boolean = false
     )
 
-    private val sources = listOf(
-        "https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json",
-        "https://ghfast.top/https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json",
-        "https://cdn.jsdelivr.net/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json",
-        // ★国内直连最快（实测 715ms，jsDelivr 在国内有节点），放前面
-        "https://fastly.jsdelivr.net/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json"
-    )
-
-    private fun client() = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    /**
-     * 下载镜像（按国内速度排序）：ghfast 最快、gh-proxy 次之、官网兜底。
-     * GitHub 直连在国内常只有几十 KB/s，镜像能快一个数量级。
-     */
-    fun downloadMirrors(official: String): List<Pair<String, String>> {
-        val direct = official.ifBlank {
-            "https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest/download/xixi-todo-android.apk"
-        }
-        return listOf(
-            "高速下载" to "https://gh-proxy.com/$direct",
-            "备用下载" to "https://ghfast.top/$direct",
-            "官网下载" to direct
-        )
+    sealed interface Result {
+        data class Update(val release: Release) : Result
+        data object UpToDate : Result
+        data object Offline : Result
+        data object Failed : Result
     }
 
-    /** 四段式版本比较：a > b 返回正数。非法段按 0。 */
+    private const val RELEASES_API =
+        "https://api.github.com/repos/NiUKinGDoM/xixi-todo-app/releases?per_page=30"
+
+    /** 三个 jsDelivr 节点，小时级时间戳绕缓存 */
+    private val VERSION_HOSTS = listOf(
+        "cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net"
+    )
+
+    /** 资产名带这些词才算本应用的安装包 */
+    private val NATIVE_MARKERS = listOf("xixi-todo-android", "todo-android", "android")
+
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun currentVersion(): String = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
+
+    fun check(ctx: Context): Result {
+        if (!Net.isOnline(ctx)) return Result.Offline
+        jsonCheck()?.let { return it }
+        return query(RELEASES_API)
+    }
+
+    /** 兼容旧调用点 */
+    fun fetchLatest(ctx: Context): Release? = (check(ctx) as? Result.Update)?.release
+
+    /** 三节点串行；返回 null = 源本身不可用，交给 API 兜底 */
+    private fun jsonCheck(): Result? {
+        val local = currentVersion()
+        var sawCurrent = false
+        val stamp = System.currentTimeMillis() / 3_600_000L
+        val urls = VERSION_HOSTS.map {
+            "https://$it/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json?t=$stamp"
+        }
+
+        for (url in urls) {
+            val host = try { java.net.URI(url).host } catch (e: Throwable) { "unknown" }
+            try {
+                val req = Request.Builder().url(url).header("Accept", "application/json").build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@use
+                    val txt = res.body?.string() ?: return@use
+                    val o = JSONObject(txt)
+                    val tag = o.optString("tag", "")
+                    // ★新字段 url；兼容旧字段 apk
+                    val apkUrl = o.optString("url", "").ifBlank { o.optString("apk", "") }
+                    if (tag.isBlank() || apkUrl.isBlank()) return@use
+
+                    if (isNewer(tag, local)) {
+                        return Result.Update(
+                            Release(tag, apkUrl, o.optString("version", tag), o.optString("notes", ""))
+                        )
+                    }
+                    if (isNewer(local, tag)) {
+                        Log.i("todo", "$host 版本清单是旧的($tag)，跳过")
+                        return@use
+                    }
+                    sawCurrent = true
+                }
+            } catch (e: Throwable) {
+                Log.i("todo", "$host 版本清单不可用：${e.message}")
+            }
+        }
+        if (sawCurrent) return Result.UpToDate
+        Log.i("todo", "所有 CDN 节点版本清单都落后，改用 GitHub API")
+        return null
+    }
+
+    /** GitHub API 发布列表兜底：找带 APK 资产且比本机新的那条 */
+    private fun query(apiUrl: String): Result {
+        val releases: JSONArray = try {
+            val req = Request.Builder().url(apiUrl)
+                .header("Accept", "application/vnd.github+json").build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return Result.Failed
+                JSONArray(res.body?.string() ?: return Result.Failed)
+            }
+        } catch (e: Throwable) {
+            Log.i("todo", "检查更新失败（已忽略）：${e.message}")
+            return Result.Failed
+        }
+
+        for (i in 0 until releases.length()) {
+            val o = releases.optJSONObject(i) ?: continue
+            if (o.optBoolean("draft", false)) continue
+            if (o.optBoolean("prerelease", false)) continue   // 测试版永不推
+            val tag = o.optString("tag_name", "")
+            val apkUrl = nativeApkUrl(o) ?: continue
+            if (tag.isBlank() || !isNewer(tag, currentVersion())) continue
+            return Result.Update(
+                Release(tag, apkUrl, o.optString("name", tag), o.optString("body", ""))
+            )
+        }
+        return Result.UpToDate
+    }
+
+    private fun nativeApkUrl(o: JSONObject): String? {
+        val assets = o.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val name = a.optString("name", "")
+            val url = a.optString("browser_download_url", "")
+            if (!name.endsWith(".apk", ignoreCase = true) || url.isBlank()) continue
+            if (NATIVE_MARKERS.any { name.lowercase().contains(it) }) return url
+        }
+        return null
+    }
+
+    /** 逐数字段比较，忽略前后缀文字：1.0.0.9 vs 1.0.0.10 不会判错 */
+    fun isNewer(remoteTag: String, localVersion: String = currentVersion()): Boolean {
+        val a = nums(remoteTag)
+        val b = nums(localVersion)
+        if (a.isEmpty()) return false
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    private fun nums(s: String): List<Int> =
+        Regex("\\d+").findAll(s).mapNotNull { it.value.toIntOrNull() }.toList()
+
+    /** 版本比较（兼容旧调用点）：a > b 返回正数 */
     fun compare(a: String, b: String): Int {
-        val pa = a.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
-        val pb = b.trim().removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val pa = nums(a)
+        val pb = nums(b)
         for (i in 0 until maxOf(pa.size, pb.size)) {
-            val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }
+            val x = pa.getOrElse(i) { 0 }
+            val y = pb.getOrElse(i) { 0 }
             if (x != y) return x - y
         }
         return 0
     }
 
-    /** 并行问所有源，取版本号最高的那份（单个源失败不影响其它）。 */
-    suspend fun check(): Update? = withContext(Dispatchers.IO) {
-        val jobs = sources.map { url ->
-            async(Dispatchers.IO) {
-                try {
-                    val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
-                    val body = client().newCall(req).execute().use { r ->
-                        if (!r.isSuccessful) null else r.body?.string()
-                    }
-                    if (body.isNullOrBlank()) return@async null
-                    val o = JSONObject(body)
-                    val ver = o.optString("version", "")
-                    if (ver.isBlank()) return@async null
-                    Update(
-                        version = ver,
-                        notes = o.optString("notes", ""),
-                        apk = o.optString("apk", "https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest/download/xixi-todo-android.apk"),
-                        code = o.optInt("versionCode", 0)
-                    )
-                } catch (t: Throwable) {
-                    android.util.Log.w("UpdateChecker", "源失败 $url", t)
-                    null
-                }
-            }
+    /** 浏览器兜底：打开新仓库 Releases 页 */
+    fun openDownload(ctx: Context) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (e: Throwable) {
+            Log.w("todo", "打不开下载页", e)
         }
-        val results = jobs.awaitAll().filterNotNull()
-        // 取版本号最高的一份（逐段比较，跟桌面 fetchUpdateManifest 同思路）
-        var best: Update? = null
-        for (u in results) {
-            if (best == null || compare(u.version, best!!.version) > 0) best = u
-        }
-        best
-    }
-
-    fun shouldAutoCheck(ctx: Context): Boolean {
-        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val last = sp.getLong(KEY_LAST_CHECK, 0L)
-        return System.currentTimeMillis() - last >= MIN_INTERVAL
-    }
-
-    fun markChecked(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
-    }
-
-    fun isSkipped(ctx: Context, version: String): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SKIP, "") == version
-
-    fun skip(ctx: Context, version: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SKIP, version).apply()
-    }
-
-    fun clearSkip(ctx: Context) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_SKIP).apply()
     }
 }

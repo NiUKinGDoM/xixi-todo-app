@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 老路径（历史缓存包） -->
     <files-path name="update" path="update/" />
+    <!-- ★新下载器用 cacheDir/downloads（系统空间紧张时自动清，正合适） -->
+    <cache-path name="downloads" path="downloads/" />
 </paths>

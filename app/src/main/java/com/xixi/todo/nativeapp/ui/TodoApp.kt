@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,11 +108,25 @@ fun TodoApp(
     var detailTodo by remember { mutableStateOf<Todo?>(null) }   // 点卡片看详情（只读）
     var multiSelect by remember { mutableStateOf(false) }        // 多选模式
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showUpdate by remember { mutableStateOf<com.xixi.todo.nativeapp.data.UpdateChecker.Update?>(null) }
-    // 应用内更新状态：-1=未下载，0..100=进度
-    var updatePercent by remember { mutableStateOf(-1) }
-    var updateStatus by remember { mutableStateOf("") }
-    var downloadedApk by remember { mutableStateOf<java.io.File?>(null) }
+    var showUpdate by remember { mutableStateOf<com.xixi.todo.nativeapp.data.UpdateChecker.Release?>(null) }
+    // ★照徒步小记：下载状态用应用级 StateFlow，关弹窗/切页面仍在跑
+    val dlState by com.xixi.todo.nativeapp.data.ApkDownloader.state.collectAsState()
+    val updatePercent = when (val st = dlState) {
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Downloading ->
+            if (st.total > 0) (st.done * 100 / st.total).toInt() else 0
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Installing,
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Ready -> 100
+        else -> -1
+    }
+    val updateStatus = when (val st = dlState) {
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Downloading ->
+            if (st.total > 0) "正在下载 ${st.done / 1024 / 1024}/${st.total / 1024 / 1024} MB"
+            else "正在下载 ${st.done / 1024 / 1024} MB"
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Installing -> "正在安装…"
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Ready -> "已下载，可安装"
+        is com.xixi.todo.nativeapp.data.ApkDownloader.State.Failed -> st.reason
+        else -> ""
+    }
     var showChangelog by remember { mutableStateOf(false) }
     // 二次退出：2 秒内再按一次返回键才真退出
     var exitArmed by remember { mutableStateOf(false) }
@@ -143,64 +158,14 @@ fun TodoApp(
         }
     }
 
-    // 应用内更新：自动测速选镜像 → 断点下载 → 进度 → 安装
-    fun startUpdate(u: com.xixi.todo.nativeapp.data.UpdateChecker.Update) {
-        if (updatePercent in 0 until 100) return   // 正在下载，不重复启动
-        updatePercent = 0
-        updateStatus = "正在选择最快节点…"
-        downloadedApk = null
-        scope.launch {
-            val mirrors = com.xixi.todo.nativeapp.data.UpdateChecker.downloadMirrors(u.apk)
-            val ordered = mirrors.map { it.second }
-            // ★先测速把最快的排到前面，但失败要多节点兜底 —— 上一版只试一个节点，
-            //   那个节点稍后挂掉就整个更新失败，明明另两个能用。
-            val fast = com.xixi.todo.nativeapp.data.ApkDownloader.pickFastest(ordered)
-            val urls = listOf(fast) + ordered.filter { it != fast }
-            val errors = mutableListOf<String>()
-
-            for ((idx, url) in urls.withIndex()) {
-                withContext(Dispatchers.Main) {
-                    updateStatus = if (idx == 0) "正在下载（最快节点）" else "换用备用节点 ${idx + 1}/${urls.size}…"
-                }
-                val r = com.xixi.todo.nativeapp.data.ApkDownloader.download(ctx, url) { p ->
-                    scope.launch(Dispatchers.Main) {
-                        updatePercent = p.percent.coerceIn(0, 100)
-                        updateStatus = "正在下载 ${p.percent}%"
-                    }
-                }
-                if (r.ok && r.file != null) {
-                    withContext(Dispatchers.Main) {
-                        updatePercent = 100
-                        updateStatus = "下载完成，可以安装"
-                        downloadedApk = r.file
-                    }
-                    return@launch
-                }
-                errors += "${if (idx == 0) "最快节点" else "节点${idx + 1}"}: ${r.msg}"
-                // 下载失败的半成品必须清掉，否则下次会从脏分片续传
-                com.xixi.todo.nativeapp.data.ApkDownloader.clearPartial(ctx)
-            }
-            withContext(Dispatchers.Main) {
-                updatePercent = -1
-                updateStatus = "全部节点失败 — ${errors.joinToString("；")}"
-                AppToast.show("更新失败：${errors.firstOrNull() ?: "未知错误"}")
-            }
-        }
+    // 应用内更新：照徒步小记 —— StateFlow 状态机 + 镜像串行 + 签名校验 + 自动安装
+    fun startUpdate(u: com.xixi.todo.nativeapp.data.UpdateChecker.Release) {
+        com.xixi.todo.nativeapp.data.ApkDownloader.start(ctx, u.apkUrl, u.tag)
     }
-
     fun installApk() {
-        val apk = downloadedApk ?: return
-        try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(
-                ctx, "${ctx.packageName}.fileprovider", apk)
-            val intent = android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE).apply {
-                data = uri
-                flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                putExtra(android.content.Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-            }
-            ctx.startActivity(intent)
-        } catch (t: Throwable) {
-            AppToast.show("无法安装：${t.message ?: "未知错误"}")
+        val st = dlState
+        if (st is com.xixi.todo.nativeapp.data.ApkDownloader.State.Ready) {
+            com.xixi.todo.nativeapp.data.ApkDownloader.installCached(ctx, st.version)
         }
     }
 
@@ -400,16 +365,12 @@ fun TodoApp(
     // ★更新检测：用户 2026-12-04 要求「进软件自动检测更新」→ 去掉 6 小时节流，
     //   每次启动都查。跳过版本（isSkipped）仍生效，不骚扰已选"跳过"的用户。
     LaunchedEffect(Unit) {
+        delay(1500)   // 照徒步小记：让首屏先渲染完
         withContext(Dispatchers.IO) {
-            // ★照徒步小记：离线不查（连上但没网的 Wi-Fi 会白等一堆超时）
-            if (!com.xixi.todo.nativeapp.data.Net.isOnline(ctx)) return@withContext
-            com.xixi.todo.nativeapp.data.UpdateChecker.markChecked(ctx)
-            val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
-            val update = com.xixi.todo.nativeapp.data.UpdateChecker.check()
-            if (update != null &&
-                com.xixi.todo.nativeapp.data.UpdateChecker.compare(update.version, cur) > 0 &&
-                !com.xixi.todo.nativeapp.data.UpdateChecker.isSkipped(ctx, update.version)) {
-                withContext(Dispatchers.Main) { showUpdate = update }
+            when (val r = com.xixi.todo.nativeapp.data.UpdateChecker.check(ctx)) {
+                is com.xixi.todo.nativeapp.data.UpdateChecker.Result.Update ->
+                    withContext(Dispatchers.Main) { showUpdate = r.release }
+                else -> Unit   // 已是最新/离线/失败都静默
             }
         }
     }
@@ -587,20 +548,14 @@ fun TodoApp(
     // 更新提示
     showUpdate?.let { u ->
         UpdateDialog(
-            version = u.version, notes = u.notes,
+            version = u.tag, notes = u.body,
             percent = updatePercent, status = updateStatus,
             onDismiss = { showUpdate = null },
             onSkip = { showUpdate = null },   // 保留参数兼容；弹窗已去掉"跳过此版"
             onUpdate = { startUpdate(u) },
             onInstall = { installApk() },
             // ★照徒步小记：失败时"改用浏览器下载"—— 打开新仓库 Releases 页面
-            onBrowser = {
-                val intent = android.content.Intent(
-                    android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest"))
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { ctx.startActivity(intent) }
-            }
+            onBrowser = { com.xixi.todo.nativeapp.data.UpdateChecker.openDownload(ctx) }
         )
     }
     if (showChangelog) {
@@ -687,23 +642,21 @@ fun TodoApp(
             onCheckUpdate = {
                 // 手动检查：立即联网，不受 6 小时节流限制
                 scope.launch {
-                    if (!com.xixi.todo.nativeapp.data.Net.isOnline(ctx)) {
-                        AppToast.show("离线，稍后再试")
-                        return@launch
-                    }
                     AppToast.show("正在检查更新…")
-                    val cur = com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME
-                    val u = withContext(Dispatchers.IO) {
-                        com.xixi.todo.nativeapp.data.UpdateChecker.markChecked(ctx)
-                        com.xixi.todo.nativeapp.data.UpdateChecker.check()
-                    }
-                    if (u == null) {
-                        AppToast.show("检查失败，请稍后再试")
-                    } else if (com.xixi.todo.nativeapp.data.UpdateChecker.compare(u.version, cur) > 0) {
-                        showSettings = false
-                        showUpdate = u
-                    } else {
-                        AppToast.show("已是最新版本 v$cur")
+                    val cur = com.xixi.todo.nativeapp.data.UpdateChecker.currentVersion()
+                    when (val r = withContext(Dispatchers.IO) {
+                        com.xixi.todo.nativeapp.data.UpdateChecker.check(ctx)
+                    }) {
+                        is com.xixi.todo.nativeapp.data.UpdateChecker.Result.Update -> {
+                            showSettings = false
+                            showUpdate = r.release
+                        }
+                        com.xixi.todo.nativeapp.data.UpdateChecker.Result.Offline ->
+                            AppToast.show("离线，稍后再试")
+                        com.xixi.todo.nativeapp.data.UpdateChecker.Result.UpToDate ->
+                            AppToast.show("已是最新版本 v$cur")
+                        com.xixi.todo.nativeapp.data.UpdateChecker.Result.Failed ->
+                            AppToast.show("检查失败，请稍后再试")
                     }
                 }
             },
