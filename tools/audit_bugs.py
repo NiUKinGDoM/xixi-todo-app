@@ -39,62 +39,92 @@ filepaths = read(FILEPATHS)
 manifest = read(MANIFEST)
 build = read(BUILD)
 
-# ── 1. 胶囊 blur ───────────────────────────────────────────
-# 事故 2026-12-04：给胶囊加 blur(6dp) 后，真机截图显示图标文字被糊成紫色色块。
-# 原因：胶囊画在图标上层，blur 直接糊掉了图标。玻璃感靠高光+veil，不靠 blur。
-pill_block = ""
-m = re.search(r"// ② 选中胶囊.*?(?=\n        \}\n    \}\n\})", chrome, re.S)
-if m:
-    pill_block = m.group(0)
-check("胶囊无 blur（否则糊住图标文字）",
-      "blur(" not in pill_block,
-      "pill block 里出现 blur()" if "blur(" in pill_block else "")
+# ══ 底栏结构（2026-12-04 定版：镜像层 + combined 采样，胶囊里能看到被折射的图标文字）══
+# 历史坑：镜像层几何写成 height(barHeight-pad*2) 贴顶，比可见层高 4dp，
+# 采样逐像素对齐 → 整体错位 → 看起来"只折射上半截"。十几轮调参都调不掉。
+# 现在镜像层和可见层共用同一个 TabsItems + 同一条 Modifier 前缀，几何由构造保证一致。
+# 下面这些规则就是钉死这件事。
+bar_body = ""
+i = chrome.find("fun BottomBar(")
+if i > 0:
+    j = chrome.find("\n}\n", i)
+    bar_body = chrome[i:j if j > 0 else len(chrome)]
 
-# ── 2. 镜像层坐标系 ────────────────────────────────────────
-# 事故 2026-12-04：抄官方 height(barHeight-pad)+padding(pad)，
-# 官方底栏64dp/pad4 成立，本项目62dp/pad6 → 镜像图标上移3dp右移6dp → 折射"歪"。
-mirror_m = re.search(r"val mirrorEffects.*?if \(gpuEffectsUsable.*?\n\s*Row\((.*?)\.drawBackdrop\(", chrome, re.S)
-mirror_mod = mirror_m.group(1) if mirror_m else ""
-# 用全文匹配（mirror_mod 正则会被 graphicsLayer 内的括号截断）
-mirror_area = chrome[chrome.find("val mirrorEffects"):chrome.find("// ③ 图标")]
-check("镜像层用官方尺寸（fillMaxWidth + height + padding）",
-      "fillMaxWidth()" in mirror_area and "height(barHeight - pad * 2)" in mirror_area
-      and "padding(horizontal = pad)" in mirror_area,
-      "镜像层尺寸不符官方配方")
-# 官方要求镜像层 padding(horizontal=pad)，已由 3.5 节的规则覆盖
+check("底栏有镜像层（tabsBd + layerBackdrop）",
+      "val tabsBd = rememberLayerBackdrop()" in bar_body
+      and ".layerBackdrop(tabsBd)" in bar_body,
+      "没有镜像层 ⇒ 胶囊里折射不到图标文字")
 
-# ── 3. 镜像层 lens 必须按 pressProgress ────────────────────
-# 事故 2026-12-04：恒定 lens(10dp,10dp) 静止时也在扭曲图标。
-# 镜像层的 lens 在 mirrorEffects 块里（第 468 行附近），用宽松匹配抓 "* p"
-mirror_lens_ok = bool(re.search(r"lens\(\d+f\.dp\.toPx\(\) \* p,", chrome))
-check("镜像层 lens 乘 pressProgress",
-      mirror_lens_ok,
-      "lens 未乘 progress（静止也会扭曲图标）" if not mirror_lens_ok else "")
+check("胶囊采样 combined（页面 + 镜像）",
+      "rememberCombinedBackdrop(" in bar_body and "backdrop = pillBd" in bar_body,
+      "胶囊还在采样纯页面 ⇒ 图标不进胶囊")
 
-# ── 3.5 lens 必须照官方配方 ───────────────────────────────
-# 官方 LiquidBottomTabs：镜像层 lens(24p,24p)，胶囊 lens(10p,14p,chromaticAberration=true)。
-# 两层比例本就不同（1.0 vs 0.71），这是官方设计。别"统一"它们。
-check("镜像层 lens 官方 24/24", "lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)" in chrome)
-check("胶囊 lens 官方 10/14 + 色差",
-      "lens(10f.dp.toPx() * p, 14f.dp.toPx() * p" in chrome and "chromaticAberration = true" in chrome)
+# ★几何一致：镜像层与可见层必须都从同一条 Modifier 前缀开始
+same_prefix = bar_body.count("Modifier.fillMaxSize().padding(pad)")
+check("镜像层与可见层几何同源（两处都用 fillMaxSize().padding(pad)）",
+      same_prefix >= 2,
+      "只找到 %d 处 ⇒ 镜像层尺寸和可见层不一致，采样必然错位" % same_prefix)
+
+# ★alpha(0) 必须在 layerBackdrop 外层，否则录进去的内容也是透明的
+check("镜像层 alpha(0f) 在 layerBackdrop 之前",
+      bool(re.search(r"\.alpha\(0f\)\s*\n\s*\.layerBackdrop\(tabsBd\)", bar_body)),
+      "顺序反了 ⇒ 录到的是全透明，胶囊里看不到图标")
+
+check("镜像层与可见层共用 TabsItems（不允许各写一份）",
+      chrome.count("private fun RowScope.TabsItems(") == 1 and bar_body.count("TabsItems(") == 2,
+      "镜像层和可见层各写一遍 ⇒ 迟早写歪")
+
+check("镜像层不挂交互（interactive = false）",
+      "interactive = false" in bar_body,
+      "alpha(0) 的节点照样吃触摸 ⇒ 会双份响应")
+
+check("镜像层放大（magnify > 1f，胶囊里的图标才像被玻璃放大）",
+      "magnify = 1." in bar_body,
+      "magnify=1 ⇒ 胶囊里和外面一样大，看着像贴在玻璃上")
+
+pill_pos = bar_body.find("// ④ 选中胶囊")
+icon_pos = bar_body.find("// ② 图标文字")
+mirror_pos = bar_body.find("// ③ 镜像层")
+check("胶囊画在图标与镜像层之后（盖在图标之上）",
+      pill_pos > mirror_pos > icon_pos > 0,
+      "pill=%d mirror=%d icon=%d" % (pill_pos, mirror_pos, icon_pos))
+
+pill_area = bar_body[pill_pos:] if pill_pos > 0 else ""
+check("胶囊用 liquidGlassSurface 真折射（不是自绘 glassPill）",
+      "liquidGlassSurface(" in pill_area and "glassPill(" not in bar_body,
+      "胶囊退回自绘 ⇒ 没有真实折射")
+
+# 胶囊里装的是图标文字：任何模糊都在糊字，必须 frost=0（LiquidGlass 里 frost<=0 直接跳过 blur）
+check("胶囊 frost = 0（否则镜像图标文字被糊）",
+      bool(re.search(r"frost = 0f", pill_area))
+      or "frost = 0f" in chrome,
+      "胶囊还在开 blur ⇒ 图标文字化成色块")
+
+# 折射位移 ≤ 11dp：再大就会把底栏下沿那条高光拽进胶囊（底部一条亮带 + 彩虹碎点）
+m = re.search(r"refractAmount = ([\d.]+)f", chrome)
+val = float(m.group(1)) if m else -1.0
+check("胶囊折射位移 ≤ 11dp（否则把底栏下沿高光拽进来）",
+      0 < val <= 11.0,
+      "位移 %s dp 太大或缺失" % val)
+
+check("胶囊关闭色散（11sp 的字会被彩边糊掉）",
+      "chromatic = false" in chrome,
+      "胶囊还在开色散 ⇒ 文字镶彩边")
+
 check("胶囊宽度占满一格（不额外减 pad）",
       "val pillWDp = tabWDp" in chrome,
       "pillWDp 减了 pad*2 ⇒ 胶囊中心偏左")
-check("镜像层 y 与胶囊对齐（无横线）",
-      "padPx.roundToInt()" in chrome and ".offset { IntOffset(0, padPx.roundToInt()) }" in chrome,
-      "镜像层 y=0 与胶囊 y=padPx 错位 ⇒ 底部露横线")
 
 check("底栏官方 64dp/pad4",
       "val barHeight = 64.dp" in chrome and "val pad = 4.dp" in chrome)
-check("胶囊 shape 为真正胶囊（圆角50dp）",
-      "RoundedCornerShape(50.dp)" in chrome,
-      "固定圆角 26dp 在高胶囊上会变长方形")
-check("镜像层 blur 官方 8dp（常驻）",
-      "blur(8f.dp.toPx())" in chrome,
-      "blur 太小 ⇒ 折射只覆盖上半部分")
-check("镜像层与图标层同 padding",
-      chrome.count(".padding(horizontal = pad)") >= 2,
-      "镜像层/图标层缺 padding(horizontal=pad)")
+check("胶囊是真胶囊（corner 28 = 56dp 高的一半）",
+      "corner = 28" in chrome,
+      "圆角不等于高度一半 ⇒ 看着像长方形")
+check("胶囊高度 = 条高 - 上下 pad",
+      "val pillHDp = (barHeight - pad * 2)" in chrome)
+check("按压放大不越出底栏（≤1.2 倍）",
+      bool(re.search(r"1f \+ 0\.0\d+f \* press", chrome)),
+      "沿用官方 1.39 ⇒ 胶囊长出底栏，压在页面上")
 
 # ── 4. 更新源必须有 raw 直连 ───────────────────────────────
 # 事故 2026-12-04：删掉 raw 只剩 jsDelivr 三节点，缓存污染后用户收不到更新。

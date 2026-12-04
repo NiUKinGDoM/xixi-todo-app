@@ -11,3 +11,5 @@ build/
 .DS_Store
 local.properties
 .kotlin/
+# 设计对比稿（临时，不入库）
+design-compare/

@@ -102,7 +102,14 @@ check("按钮走 GlassButton", "GlassButton(" in dialogs)
 check("卡片走 glassStatic", "glassStatic(" in screens)
 check("设计档位 Radii", "Radii." in screens or "Radii." in dialogs)
 check("顶栏有高度 + 羽化", "height(54.dp)" in screens and ("height(18.dp)" in screens or "solidPart + 18.dp" in screens), "54dp 顶栏 + 18dp 羽化(渐变蒙版)")
-check("底栏真折射玻璃", "liquidGlassSurface(" in screens and "depth = true" in screens and "glassPill()" in screens, "底栏用 depth 真折射 + 独立胶囊")
+# ★2026-12-04 重构：胶囊改成「画在图标下层 + 直接采样页面」（徒步小记结构），
+#   不再有镜像层 / combinedBackdrop。玻璃本身必须还是真折射（liquidGlassSurface + depth）。
+chrome = read(UI / "TodoChrome.kt")
+_bar = chrome[chrome.find("fun BottomBar("):] if "fun BottomBar(" in chrome else ""
+check("底栏真折射玻璃",
+      "liquidGlassSurface(" in _bar and _bar.count("depth = true") >= 2
+      and "tabsBackdrop" not in _bar,
+      "底栏/胶囊各自 depth 真折射，且没有镜像层")
 check("安全点击", "safeClickable" in screens)
 
 # 6. 四段式版本号

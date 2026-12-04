@@ -11,6 +11,13 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.3.10", "2026-12-04",
+            added = listOf("胶囊里能看到被折射的图标和文字：接回镜像层 + combined 采样，图标文字真的在玻璃里面"),
+            fixed = listOf("胶囊折射只覆盖上半部分：镜像层与可见层改成共用同一条 Modifier 链，几何不再错位",
+                           "胶囊下方多出一行横线、图标被胶囊盖住：同源于镜像层错位，一并消除"),
+            optimized = listOf("胶囊里的图标文字放大 15%，一眼看得出「在玻璃里面」的放大量感",
+                               "折射只弯胶囊边缘一圈，图标文字保持清晰：不糊字、不镶彩边、不撕裂",
+                               "按压鼓起保持 1.06，不贴死底栏边缘")),
         VersionNote("v1.0.3.8", "2026-12-04",
             fixed = listOf("胶囊变长方形：shape 改超大圆角真胶囊，回退 76dp 加高",
                            "拖动折射只覆盖上半：镜像层 blur 恢复官方 8dp 常驻")),

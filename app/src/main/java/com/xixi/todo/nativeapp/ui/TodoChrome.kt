@@ -3,10 +3,16 @@ package com.xixi.todo.nativeapp.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
+import com.kyant.backdrop.backdrops.emptyBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,14 +76,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xixi.todo.nativeapp.data.Todo
-import com.xixi.todo.nativeapp.ui.liquid.LocalContentBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.vibrancy
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.WindowInsets
@@ -85,8 +85,7 @@ import androidx.compose.foundation.layout.statusBars
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
-import com.xixi.todo.nativeapp.ui.liquid.glassBar
-import com.xixi.todo.nativeapp.ui.liquid.glassPill
+import com.xixi.todo.nativeapp.ui.liquid.LocalContentBackdrop
 import com.xixi.todo.nativeapp.ui.liquid.liquidGlassSurface
 import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 import com.xixi.todo.nativeapp.ui.theme.AccentIndigo
@@ -299,54 +298,117 @@ private fun topFeatherBrush(solidFraction: Float, color: Color, peak: Float = 1f
 }
 
 /**
- * 底栏：筛选 5 格 + 添加/设置。
- * ★按钮放在独立的右侧区域，不用 CenterEnd 叠在筛选 Row 上 ——
- *  上一版那样会把最后一格「完成」整个盖住，点不到。
- */
-/**
- * 玻璃底栏 —— 按徒步小记验证过 143 版的结构重做：
+ * 拖动速度 → 胶囊形变（徒步小记校准过的量级）：
+ *   速度给 stretch ±12% / squash ±5%，按压给整体鼓起。
  *
- *   BoxWithConstraints
- *   ├─ ① 玻璃底栏本体（唯一离屏层，自己不动）
- *   ├─ ② 选中胶囊（独立兄弟节点，glassPill 自绘，滑动不残留方块）
- *   ├─ ③ 5 个标签文字（最上层，永不被胶囊挡）
- *   └─ ④ 添加按钮（玻璃圆钮，不走实色 FAB）
- *
- * ★三者必须是兄弟：胶囊嵌进底栏离屏层会在移动时留下旧位置的方块残影。
- */
-/**
- * 拖动速度 → 胶囊形变 —— 1:1 用徒步小记校准后的 pillScale：
- *   按住放大到 1.39 倍，速度形变 stretch ±12% / squash ±5%（用户来回校准过四轮的量级）。
+ * ★鼓起幅度从官方的 1.39 收到 1.06（2026-12-04 重构）：
+ *   官方胶囊 56dp 长在 64dp 的底栏里，1.39 会让胶囊长出底栏 7dp；
+ *   胶囊现在画在**图标下层**，鼓出底栏的那一圈会直接压到页面上。
+ *   1.06 撑到 59dp，上下各留 2dp 呼吸 —— 按住时"被捏起来"但不贴死底栏边，
+ *   否则胶囊下边缘和底栏下边缘几乎重合，看着像多出一条横线。
  */
 private fun pillScale(velocity: Float, press: Float): Pair<Float, Float> {
-    val base = 1f + 0.39f * press.coerceIn(0f, 1f)
+    val base = 1f + 0.06f * press.coerceIn(0f, 1f)
     val stretch = (velocity * 0.09f).coerceIn(-0.12f, 0.12f)
     val squash = (velocity * 0.035f).coerceIn(-0.05f, 0.05f)
     return (base / (1f - stretch)) to (base * (1f - squash))
 }
 
 /**
- * 完整玻璃底栏 —— 1:1 搬徒步小记验证过 143 版的 GlassBottomBar 结构：
+ * 底栏的一格图标（图标 + 文字）—— **镜像层和可见层共用这一份**。
  *
- *   BoxWithConstraints
- *   ├─ ① 玻璃本体（唯一离屏层，depth 真折射，自己不动）
- *   ├─ ② 面板微移层（拖动时整条跟手挪最多 4dp）
- *   ├─ ③ 选中胶囊（独立兄弟节点，glassPill 自绘，跟手滑 + 速度形变）
- *   ├─ ④ 5 个标签（最上层，永不被胶囊挡，按住可直接拖动切换）
- *   └─ ⑤ 添加按钮（玻璃圆钮，与底栏同一水平）
- *
- * ★③ 绝不嵌进 ① 的离屏层：库里离屏图层不会因子节点移动自动失效，
- *  嵌进去会在旧位置和新位置各留一块方块（徒步小记踩过五轮才定这个结构）。
+ * ★为什么必须抽出来共用：胶囊要折射图标，就得靠「镜像层录一份 → combined 采样」。
+ *   两层只要内容或尺寸差一点，采样就整体错位（历史上表现为"胶囊只折射上半截"）。
+ *   共用同一个 composable + 同一条 Modifier 前缀，从根上不可能再错位。
+ * @param interactive 镜像层传 false：alpha=0 的节点照样能收触摸，绝不能挂点击/拖拽。
+ * @param magnify 只在镜像层用：胶囊采样的是这一份，放大后看起来就像「图标被玻璃放大」。
+ *                真玻璃不会把正中间的图案撕开（depth 折射带盖满全高试过，字会烂成彩虹），
+ *                它给的是**整体放大 + 边缘弯折**，所以放大放在镜像层，不在胶囊上。
  */
+@Composable
+private fun RowScope.TabsItems(
+    tabWDp: Dp,
+    keys: List<String>,
+    labels: List<String>,
+    icons: List<TodoIcon>,
+    idx: Int,
+    dragging: Boolean,
+    dragOverIdx: Int,
+    interactive: Boolean,
+    onSelect: (String) -> Unit,
+    magnify: Float = 1f
+) {
+    keys.forEachIndexed { i, key ->
+        val active = i == idx
+        // ★蓝色联动：未拖动时选中格蓝；拖动时**只**让经过的格子蓝。
+        //   原来 `active || 经过` 会让旧页和新页同时蓝，Slide 中颜色乱。
+        val highlighted = if (dragging) dragOverIdx == i else active
+        // 拖动经过的格子用更亮的蓝，抵消胶囊 veil 的冲淡
+        val tint = when {
+            dragging && dragOverIdx == i -> Color(0xFF6366F1)
+            highlighted -> AccentIndigo
+            else -> Ink
+        }
+        // ★灵动：选中时图标弹一下+上浮（低阻尼 spring 回弹），同徒步小记
+        val iconScale by animateFloatAsState(
+            targetValue = if (active) 1.18f else 1f,
+            animationSpec = spring(0.45f, 780f), label = "tabIcon$i")
+        val lift by animateFloatAsState(
+            targetValue = if (active) -1.5f else 0f,
+            animationSpec = spring(0.6f, 700f), label = "tabLift$i")
+        Box(
+            Modifier.width(tabWDp).fillMaxHeight()
+                .then(
+                    if (interactive) Modifier.safeClickable { onSelect(key) }
+                    else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = if (magnify == 1f) Modifier else Modifier.graphicsLayer {
+                    scaleX = magnify
+                    scaleY = magnify
+                }) {
+                TodoIcon(icons[i], labels[i],
+                    tint = tint,
+                    modifier = Modifier.size(22.dp).graphicsLayer {
+                        scaleX = iconScale; scaleY = iconScale
+                        translationY = lift.dp.toPx()
+                    })
+                Spacer(Modifier.height(2.dp))
+                Text(labels[i],
+                    color = tint,
+                    fontSize = Type.TINY, maxLines = 1, softWrap = false,
+                    fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.graphicsLayer {
+                        translationY = lift.dp.toPx() * 0.5f
+                    })
+            }
+        }
+    }
+}
+
 /**
- * 完整底栏（对齐徒步小记 143 版的 GlassBottomBar）：
- *  4 格【图标 + 文字】—— 全部 / 今天 / 完成 / 设置，选中胶囊跟手滑；
- *  添加做成独立的悬浮玻璃圆钮，浮在底栏上方右侧（Material FAB 习惯，一眼知道是新建）。
+ * 玻璃底栏（2026-12-04 定版：胶囊折射图标 + 文字）
  *
- *  画序（全是兄弟节点，绝不嵌套，避免离屏层残影方块）：
- *   ① 玻璃本体（depth 真折射）
- *   ② 选中胶囊（独立，滑动 + 速度形变）
- *   ③ 4 格图标文字（最上层，可点可拖）
+ * ── 四层结构（顺序不能动）────────────────────────────────────────
+ *   ① 玻璃本体    liquidGlassSurface 采样页面，depth 真折射，自己不移动
+ *   ② 图标文字    Row(padding 4dp) —— **可见的那一份**
+ *   ③ 镜像层      Row(同一条 fillMaxSize().padding(pad)) + alpha(0) + layerBackdrop
+ *                  内容与 ② 完全相同（共用 TabsItems），只录不给看
+ *   ④ 选中胶囊    drawBackdrop(combined(页面, 镜像), Capsule) + lens
+ *                  画在最后 = 盖在图标之上，胶囊里看到的就是**被折射的图标文字**
+ *
+ * ── 「胶囊只折射上半截」这个历史 bug 的根因（已修）────────────────
+ * 镜像层当初照官方抄成 `height(barHeight - pad*2)` 贴在 Box 顶部 ⇒ 内容整体比
+ * 可见层高 4dp。采样是逐像素对齐的，差 4dp 就整体错位，看着像只折到上半。
+ * 现在镜像层与可见层**共用同一条 Modifier 前缀** `fillMaxSize().padding(pad)`，
+ * 几何由构造保证一致，不存在"再调参数对齐"这回事。
+ *
+ * ★alpha(0) 必须写在 layerBackdrop **前面**（外层）：录进去的是内部那一层，
+ *   外层 alpha 只管显示，不影响录制内容。顺序反了录出来就是全透明。
+ * ★胶囊盖在图标之上是刻意的：胶囊采样的是 ③ 的镜像，画面里只有一份图标
+ *   （被折射的那份），不会出现"清晰图标 + 折射重影"两层打架。
  */
 @Composable
 fun BottomBar(
@@ -356,7 +418,7 @@ fun BottomBar(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 3 格纯筛选：设置不塞进底栏（点格子弹窗很别扭），移到顶栏做成胶囊
+    // 4 格纯筛选：设置不塞进底栏（点格子弹窗很别扭），移到顶栏做成胶囊
     val keys = listOf("all", "pending", "overdue", "done")
     val labels = listOf("全部", "未完成", "已逾期", "完成")
     val icons = listOf(TodoIcon.ALL, TodoIcon.PENDING, TodoIcon.OVERDUE, TodoIcon.DONE)
@@ -367,14 +429,15 @@ fun BottomBar(
     val density = LocalDensity.current
     val hapticView = LocalView.current
     val scope = rememberCoroutineScope()
-    // ★官方 LiquidBottomTabs 做法：图标文字录进独立 backdrop，胶囊采样
-    //   rememberCombinedBackdrop(页面内容, 图标文字) → 图标文字被真实折射
-    val tabsBackdrop = rememberLayerBackdrop()
-    val pageBd = bd ?: rememberLayerBackdrop()
-    val combinedBd = rememberCombinedBackdrop(pageBd, tabsBackdrop)
 
-    // ★官方 LiquidBottomTabs 尺寸：条高 64dp、pad 4dp ⇒ 胶囊 56dp。
-    //   2026-12-04 曾加到 76dp，但胶囊用固定圆角 26dp ⇒ 变成长方形，已回退。
+    // ★胶囊的采样源 = 页面 + 镜像图标。
+    //   镜像层（③）把图标录进 tabsBd，胶囊（④）用 combined 就能"看见"图标，
+    //   于是折射出来的画面里带图标和文字 —— 这是整个液态胶囊的核心。
+    val tabsBd = rememberLayerBackdrop()
+    val pageBd = bd ?: remember { emptyBackdrop() }
+    val pillBd = rememberCombinedBackdrop(pageBd, tabsBd)
+
+    // ★官方 LiquidBottomTabs 尺寸：条高 64dp、pad 4dp ⇒ 胶囊 56dp（圆角 28 = 真胶囊）
     val barHeight = 64.dp
     val pad = 4.dp
 
@@ -428,8 +491,7 @@ fun BottomBar(
             val tabWDp = ((safeW - pad * 2) / keys.size).coerceAtLeast(0.dp)
             val tabW = with(density) { tabWDp.toPx() }.coerceAtLeast(1f)
             val padPx = with(density) { pad.toPx() }
-            // ★官方：胶囊在 padding(4dp) 坐标系里占满一格(tabWidth)，
-            //   不再额外内缩 pad —— 否则胶囊中心偏左 4dp，图标看着不居中。
+            // ★胶囊占满一格（tabWidth）：起点已经含 padPx，再减 pad 会整体偏左 4dp
             val pillWDp = tabWDp
             val pillHDp = (barHeight - pad * 2).coerceAtLeast(0.dp)
             val maxPanelShift = with(density) { 4.dp.toPx() }
@@ -437,7 +499,7 @@ fun BottomBar(
             val panelOffset = maxPanelShift * kotlin.math.sign(panelFraction) *
                 androidx.compose.animation.core.EaseOut.transform(kotlin.math.abs(panelFraction))
 
-            // ① 玻璃本体
+            // ① 玻璃本体（唯一离屏层；它自己不动，所以不会留残影）
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
                     backdrop = bd, corner = 26, refract = 22f, depth = true,
@@ -447,79 +509,14 @@ fun BottomBar(
                     showShadow = false, edgeWidth = 0.42f
                 ))
 
-            // 按压进度：图标和胶囊都要用，提到这里共享（否则图标块访问不到胶囊块里的定义）
+            // 按压进度：连续值，胶囊据此平滑鼓起
             val pressProgress by animateFloatAsState(
                 targetValue = if (dragging) 1f else 0f,
                 animationSpec = spring(0.60f, 250f), label = "pillPress")
 
-            // ★官方 LiquidBottomTabs 的隐藏镜像层：把图标文字录进 tabsBackdrop，
-            //   自身 alpha=0 不可见（真正显示的图标在下面③）。胶囊采样 combined backdrop
-            //   时就能真实折射这些图标文字 —— 这才是液态玻璃，不是形变模拟。
-            // ★官方第 195-228 行：镜像层自己也画一层 drawBackdrop + lens，
-            //   再 .layerBackdrop(tabsBackdrop) 把「带玻璃的图标」录进去。
-            //   上一版只录裸图标，胶囊 lens 折射的是裸图标 ⇒ 几乎看不出弯折。
-            val mirrorEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember(dark) {
-                {
-                    // ★★真凶：原来恒定 lens(10dp,10dp)，静止时也在扭曲图标文字并录进
-                    //   backdrop，胶囊采样到的是歪的字。官方是 lens(... * pressProgress)，
-                    //   静止 p=0 完全不折射。同 TopBar 用 try 兜住 RenderEffect 异常。
-                    val p = pressProgress
-                    try {
-                        vibrancy()
-                        // ★官方镜像层 blur 8dp 是**常驻**的（不受 progress 控制）。
-                        //   它把图标文字扩散到整个镜像层高度，胶囊采样时才有完整字形可折射。
-                        //   之前 2dp*p 太小 ⇒ 折射只看到图标上半，文字没参与。
-                        //   ★这是隐藏层(alpha=0)，blur 不会糊可见文字。
-                        blur(8f.dp.toPx())
-                        if (p > 0.01f) lens(24f.dp.toPx() * p, 24f.dp.toPx() * p)
-                    } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
-                }
-            }
-            // ★低版本/软件渲染直接跳过整层，只留可见图标（不闪退）
-            if (com.xixi.todo.nativeapp.ui.liquid.LiquidGlass.gpuEffectsUsable && bd != null) {
-            Row(
-                // ★★真凶：镜像层必须和实体图标层**同一坐标系**。
-                //   抄官方的 height(barHeight-pad)+padding(pad) 在官方(64dp条/pad4)成立，
-                //   我们这边条高62dp/pad6 → 镜像中心上移3dp、右移6dp，折射就"歪"。
-                //   改成 fillMaxSize() 与实体层③完全重合，去掉 padding 和 panelOffset。
-                Modifier.fillMaxWidth()
-                    .height(barHeight - pad * 2)
-                    .padding(horizontal = pad)
-                    // ★镜像层 y 要等于胶囊 y(padPx)，否则镜像底边露出来变成一条横线
-                    .offset { IntOffset(0, padPx.roundToInt()) }
-                    .alpha(0f)
-                    .layerBackdrop(tabsBackdrop)
-                    .graphicsLayer { translationX = panelOffset }
-                    .drawBackdrop(
-                        backdrop = pageBd,
-                        shape = { androidx.compose.foundation.shape.RoundedCornerShape(50) },
-                        effects = mirrorEffects,
-                        onDrawSurface = { drawRect(if (dark) Color(0xFF121212).copy(0.4f) else Color(0xFFFAFAFA).copy(0.4f)) }
-                    ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                keys.forEachIndexed { i, key ->
-                    Box(Modifier.width(tabWDp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // ★官方用 accentColor 染色：白图标在白玻璃上没对比，
-                            //   录进 backdrop 后折射出来几乎看不见。改靛蓝才有明显弯折。
-                            TodoIcon(icons[i], null, tint = AccentIndigo,
-                                modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.height(2.dp))
-                            // ★必须与可见图标层完全同布局（字号/行高/间距），
-                            //   否则镜像和实体的图文位置错开 ⇒ 折射看着"歪"。
-                            Text(labels[i], color = AccentIndigo,
-                                fontSize = Type.TINY, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-
-            } // if (gpuEffectsUsable)
-
-            // ③ 图标 + 文字 + 拖动切换
-            // ★官方：镜像层与 content 都 padding(4dp)，同坐标系才不会折射错位
-            Row(Modifier.fillMaxSize().padding(horizontal = pad).pointerInput(tabW) {
+            // ② 图标文字（可见的那一份）—— 必须先画，胶囊（④）画在它上面
+            //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
+            Row(Modifier.fillMaxSize().padding(pad).pointerInput(tabW) {
                 detectDragGestures(
                     onDragStart = {
                         // ★按压震动默认开：统一走 SafeTap（尊重「震动反馈」开关，默认 true），
@@ -585,59 +582,37 @@ fun BottomBar(
                     }
                 )
             }) {
-                keys.forEachIndexed { i, key ->
-                    val active = i == idx
-                    // ★蓝色联动：未拖动时选中格蓝；拖动时**只**让经过的格子蓝。
-                    //   原来 `active || 经过` 会让旧页和新页同时蓝，Slide 中颜色乱。
-                    val highlighted = if (dragging) dragOverIdx == i else active
-                    // 拖动经过的格子用更亮的蓝，抵消胶囊 veil 的冲淡
-                    val tint = when {
-                        dragging && dragOverIdx == i -> Color(0xFF6366F1)   // 更亮的靛，抵消胶囊 veil
-                        highlighted -> AccentIndigo
-                        else -> com.xixi.todo.nativeapp.ui.theme.Ink
-                    }
-                    // ★灵动：选中时图标弹一下+上浮（低阻尼 spring 回弹），同徒步小记
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (active) 1.18f else 1f,
-                        animationSpec = spring(0.45f, 780f), label = "tabIcon$i")
-                    val lift by animateFloatAsState(
-                        targetValue = if (active) -1.5f else 0f,
-                        animationSpec = spring(0.6f, 700f), label = "tabLift$i")
-                    Box(
-                        Modifier.width(tabWDp).fillMaxHeight().safeClickable { onSelect(key) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TodoIcon(icons[i], labels[i],
-                                tint = tint,
-                                modifier = Modifier.size(22.dp).graphicsLayer {
-                                    scaleX = iconScale; scaleY = iconScale
-                                    translationY = lift.dp.toPx()
-                                })
-                            Spacer(Modifier.height(2.dp))
-                            Text(labels[i],
-                                color = tint,
-                                fontSize = Type.TINY, maxLines = 1, softWrap = false,
-                                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.graphicsLayer {
-                                    translationY = lift.dp.toPx() * 0.5f
-                                })
-                        }
-                    }
-                }
-
+                TabsItems(
+                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
+                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
+                    interactive = true, onSelect = onSelect
+                )
             }
-            // ② 选中胶囊 —— 与底栏本体同款 Liquid 真折射（拖动中也保持）
-            // ★用户 2026-12-02 要求：长按底栏滑动时胶囊也要有 liquid 效果。
-            //   原来用 glassPill()（纯 Canvas 自绘渐变/高光，不采样 backdrop）⇒ 拖动时
-            //   只是一块静态亮片，没有折射。改成 liquidGlassSurface(depth=true) 采样
-            //   contentBackdrop，玻璃会随底下的内容真实弯折。Liquid 四文件一行未动。
-            // ★形变层保持在 graphicsLayer 常驻（链结构不变），不嵌进底栏离屏层 ⇒ 不出残影。
+
+            // ③ 镜像层：录一份完全相同的图标给胶囊采样（alpha=0，画了看不见）
+            //   ★Modifier 前缀必须与 ② 一模一样（fillMaxSize().padding(pad)）：
+            //     差 1dp，采样就整体错位 —— 这正是当年「只折射上半截」的根因。
+            //   ★alpha(0f) 必须在 layerBackdrop 之前（外层），否则录进去的内容也是透明的。
+            Row(Modifier.fillMaxSize().padding(pad)
+                .alpha(0f)
+                .layerBackdrop(tabsBd)) {
+                TabsItems(
+                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
+                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
+                    interactive = false, onSelect = onSelect,
+                    // 放大 8%：胶囊采样这一份 ⇒ 胶囊里的图标文字比外面大一号，
+                    // 看上去就是"被玻璃放大了一档"，而不是"贴在玻璃上"。
+                    magnify = 1.15f
+                )
+            }
+
+            // ④ 选中胶囊 —— 盖在图标之上，采样「页面 + 镜像图标」
+            //   所以胶囊里看到的就是被折射的图标和文字（官方 LiquidBottomTabs 同款）。
+            //   跟手滑 + 速度形变 + 按压鼓起都只改自己的 graphicsLayer（链结构不变，无残影）。
             Box(Modifier
                 .offset {
                     IntOffset(
-                        // ★BoxWithConstraints 无 padding，胶囊 offset 要自己加 padPx
-                        //   才能和 padding(4dp) 的镜像层/图标层对齐。
+                        // BoxWithConstraints 本身无 padding，胶囊 offset 要自己带 padPx
                         (indicator.value * tabW + padPx).roundToInt(),
                         padPx.roundToInt()
                     )
@@ -649,40 +624,35 @@ fun BottomBar(
                     scaleY = s.second
                     translationY = -1.dp.toPx() * pressProgress
                 }
-                // ★★用户 2026-12-03 最终要求：「正常字图标清晰；按住拖动时中间不折射、
-                //   两边折射字和图标」—— 这正是官方 LiquidBottomTabs 的 lens 配方：
-                //   lens(10dp * progress, 14dp * progress)，静止 progress=0 完全不折射，
-                //   按下后只有边缘一带弯（中间平），真玻璃厚边薄中间。
-                //   liquidGlassSurface 的 refract 是固定值做不到 progress 驱动，这里用底层 API。
-                .drawBackdrop(
-                    backdrop = combinedBd,
-                    // ★官方用 Capsule()；这里没 kyant-shapes 依赖，用超大圆角 50dp
-                    //   自动钳制成完美胶囊（半径 ≥ 高度一半）。26dp 在高胶囊上就是长方形。
-                    shape = { androidx.compose.foundation.shape.RoundedCornerShape(50.dp) },
-                    effects = {
-                        // ★静止也要有液态玻璃质感：固定 vibrancy + 模糊（只对这一个胶囊生效）
-                        //   之前把 effects 全绑 pressProgress，静止时三层全关 ⇒ 直接透到页面，很丑。
-                        val p = pressProgress
-                        try {
-                            vibrancy()
-                            // ★不能 blur：胶囊画在图标上层，blur 会把图标文字整个糊成色块
-                            //   （真机截图证实）。玻璃质感靠常驻高光 + veil 底色表达。
-                            // ★官方胶囊原配方：lens(10dp*p, 14dp*p, chromaticAberration=true)
-                            //   镜像层是 24/24 —— 两层比例本就不同，这是官方设计，不是 bug。
-                            if (p > 0.01f) lens(10f.dp.toPx() * p, 14f.dp.toPx() * p,
-                                chromaticAberration = true)
-                        } catch (t: Throwable) { /* 降级：不折射也不崩 */ }
-                    },
-                    highlight = {
-                        // 常驻一点高光，静止也看得出是玻璃；按住时更亮
-                        com.kyant.backdrop.highlight.Highlight.Default.copy(
-                            alpha = 0.28f + 0.5f * pressProgress)
-                    },
-                    onDrawSurface = {
-                        // 静止就有玻璃底色（不透明到页面），但 veil 有上限不糊字
-                        drawRect((if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF))
-                            .copy(alpha = (if (dark) 0.16f else 0.14f) + 0.05f * pressProgress))
-                    }
+                .liquidGlassSurface(
+                    // ★采样 combined：页面 + 镜像图标 ⇒ 胶囊内部是真·折射后的图标文字
+                    backdrop = pillBd,
+                    // 胶囊圆角 = 高度的一半（56 / 2 = 28）⇒ 真胶囊，不是圆角矩形
+                    corner = 28,
+                    // ★「狠」不靠带宽，靠放大（2026-12-04 三档实测结论）：
+                    //   · 带宽只决定「多大面积参与弯折」，22dp 已覆盖胶囊大半圈，
+                    //     中间只剩 12dp 平面 —— 这旋钮到顶了，但对观感几乎没贡献。
+                    //   · 位移决定「弯多狠」，可它带方向性：5dp 就把正圆环拉成竖椭圆，
+                    //     像图标被拉坏。所以位移守在 3.5dp。
+                    //   · 真正的狠劲来自镜像层 magnify 1.15：等比放大，圆还是圆，
+                    //     但图标文字明显比外面大一圈、笔画更饱满 —— 一眼就能看出
+                    //     「这东西在玻璃里面、被放大了」。带宽收到 14dp 只留边缘一圈弯折。
+                    // ★色散必须关：11sp 的字被 3dp 色散镶一圈彩边，像压坏的印刷品。
+                    // ★位移 ≤ 11dp：再大就把底栏下沿那条高光拽进胶囊（底部亮带 + 彩虹碎点）。
+                    refract = 14f,
+                    refractAmount = 3.5f,
+                    chromatic = false,
+                    depth = false,
+                    // ★frost 必须是 0：胶囊采样的是镜像图标 + 文字，任何模糊都在糊字
+                    //   （LiquidGlass 里 frost<=0 会整个跳过 blur）
+                    frost = 0f,
+                    // 白膜不能太厚：图标现在在胶囊**里面**，膜越厚字越淡
+                    veilAlpha = if (dark) 0.10f else 0.10f,
+                    tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
+                    tintAlpha = 0.05f,
+                    topHighlight = true,
+                    showShadow = false,
+                    edgeWidth = 0.42f
                 ))
         }
     }
