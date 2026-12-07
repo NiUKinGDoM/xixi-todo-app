@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.4.4**（versionCode 48）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=48 → `1.0.4.4`）
+- 当前版本：**v1.0.4.5**（versionCode 49）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=49 → `1.0.4.5`）
 
 ## 下载与安装
 
@@ -111,6 +111,9 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.4.5
+- **优化**：去掉底栏玻璃的磨砂模糊，背后画面清晰可见，只剩真折射和色彩增艳，玻璃质感不变
 
 ### v1.0.4.4
 - **优化**：去掉底栏、选中胶囊、添加钮那圈白色描边，玻璃边缘更干净，不再像套了个白框

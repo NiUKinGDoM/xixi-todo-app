@@ -11,6 +11,8 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.4.5", "2026-12-07",
+            optimized = listOf("去掉底栏玻璃的磨砂模糊，背后画面清晰可见，只剩真折射和色彩增艳，玻璃质感不变")),
         VersionNote("v1.0.4.4", "2026-12-07",
             optimized = listOf("去掉底栏、选中胶囊、添加钮那圈白色描边，玻璃边缘更干净，不再像套了个白框",
                                "长按底栏胶囊恢复官方放大手感，玻璃连同里面的图标文字一起放大，字不再被裁掉一半、上下溢出对称")),

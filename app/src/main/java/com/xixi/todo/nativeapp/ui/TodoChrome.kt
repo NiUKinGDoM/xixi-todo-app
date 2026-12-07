@@ -521,7 +521,10 @@ fun BottomBar(
                 .graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
                     backdrop = bd, corner = 26, refract = 22f, depth = true,
-                    frost = if (dark) 0.08f else 0.06f, veilAlpha = 0f,
+                    // ★2026-12-07 用户要求去掉底栏磨砂：frost=0 让效果链完全跳过 blur，
+                    //   底栏只剩真折射 + vibrancy 增艳，背后画面不再被糊成雾。
+                    //   frost<=0 时 LiquidGlass 不调 blur（胶囊早已是 0f）。
+                    frost = 0f, veilAlpha = 0f,
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
                     tintAlpha = 0.015f,
                     // ★2026-12-07 用户要求去掉白框：关掉整个 Highlight 节点
