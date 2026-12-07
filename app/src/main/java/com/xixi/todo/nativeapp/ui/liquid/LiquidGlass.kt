@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.unit.dp
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
@@ -336,7 +337,19 @@ fun Modifier.liquidGlassSurface(
      *   官方 2.0.2 的 LiquidBottomTabs 示例底栏就开了它，玻璃看起来更"活"。
      *   默认关，避免影响现有玻璃；要开的调用点显式传 true。
      */
-    vibrancy: Boolean = false
+    vibrancy: Boolean = false,
+    /**
+     * ★内壁反光描边（贴着轮廓的一圈亮线：1.5dp 渐变 + 1dp 切口线）。
+     * 默认开；底栏/胶囊要"无边框"观感时传 false 关掉这两道自绘描边。
+     * 与 [edgeWidth] 无关：edgeWidth 管库的 Highlight，这里管库外自己画的描边。
+     */
+    innerRim: Boolean = true,
+    /**
+     * ★绘制层变换（2026-12-07）：缩放要放这里（库 drawBackdrop 的 layerBlock），
+     * 不能放外层 graphicsLayer —— 外层只缩放玻璃外壳，采样进来的图标文字不跟着动，
+     * 39% 放大时字会被裁掉一半。layerBlock 是库内部绘制层，连玻璃带采样内容一起缩放。
+     */
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null
 ): Modifier = composed {
     val isDark = LocalIsDark.current
 
@@ -465,7 +478,7 @@ fun Modifier.liquidGlassSurface(
         //   是又一层离屏。厚度感交给 onDrawSurface 里自绘的内壁反光。
         innerShadow = null,
         exportedBackdrop = exported,
-        layerBlock = null,
+        layerBlock = layerBlock,
         onDrawSurface = {
             // ★玻璃自身的膜：浅色压白，深色压深蓝黑。
             //   iOS 26 的浮层玻璃中心接近清透，存在感来自折射和边缘，不是白雾；
@@ -490,6 +503,7 @@ fun Modifier.liquidGlassSurface(
             //   用 5dp 宽的描边做出"外亮 → 中空 → 底部微亮"的三段渐变，
             //   光从上方来，所以顶部最亮、底部留一点地面反射。
             val cr = androidx.compose.ui.geometry.CornerRadius(corner.dp.toPx(), corner.dp.toPx())
+            if (innerRim) {
             // ★顶部要比底部亮一档（用户问「上顶边为什么没有反射」）：
             //   光从上方来，玻璃的上沿是**整条漫反射带**，下沿只有地面反光。
             //   之前顶 0.20 / 底 0.13 差得太小，加上 Highlight 的加法混合把顶部冲白，
@@ -515,6 +529,7 @@ fun Modifier.liquidGlassSurface(
                 cornerRadius = cr,
                 style = Stroke(width = 1.dp.toPx())
             )
+            } // if (innerRim)
         }
     )
 }

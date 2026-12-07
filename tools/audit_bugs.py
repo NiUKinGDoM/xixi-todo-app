@@ -142,9 +142,11 @@ check("胶囊是真胶囊（corner 28 = 56dp 高的一半）",
       "圆角不等于高度一半 ⇒ 看着像长方形")
 check("胶囊高度 = 条高 - 上下 pad",
       "val pillHDp = (barHeight - pad * 2)" in chrome)
-check("按压放大不越出底栏（≤1.2 倍）",
-      bool(re.search(r"1f \+ 0\.0\d+f \* press", chrome)),
-      "沿用官方 1.39 ⇒ 胶囊长出底栏，压在页面上")
+# 2026-12-07 用户拍板恢复官方 1.39 放大手感；真正的防 bug 点是缩放走 layerBlock
+# （库内部绘制层），让采样内容跟着一起缩放，否则字会被裁一半。越出底栏是用户接受的手感。
+check("按压放大恢复官方 1.39 且走 layerBlock",
+      "1f + 0.39f * press" in chrome and "layerBlock = {" in chrome,
+      "放大必须走 layerBlock，否则胶囊里的图标文字不跟着缩放、会被裁一半")
 
 # ── 4. 更新源必须有 raw 直连 ───────────────────────────────
 # 事故 2026-12-04：删掉 raw 只剩 jsDelivr 三节点，缓存污染后用户收不到更新。

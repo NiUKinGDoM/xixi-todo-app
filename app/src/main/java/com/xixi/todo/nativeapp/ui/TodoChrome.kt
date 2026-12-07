@@ -301,14 +301,13 @@ private fun topFeatherBrush(solidFraction: Float, color: Color, peak: Float = 1f
  * 拖动速度 → 胶囊形变（徒步小记校准过的量级）：
  *   速度给 stretch ±12% / squash ±5%，按压给整体鼓起。
  *
- * ★鼓起幅度从官方的 1.39 收到 1.06（2026-12-04 重构）：
- *   官方胶囊 56dp 长在 64dp 的底栏里，1.39 会让胶囊长出底栏 7dp；
- *   胶囊现在画在**图标下层**，鼓出底栏的那一圈会直接压到页面上。
- *   1.06 撑到 59dp，上下各留 2dp 呼吸 —— 按住时"被捏起来"但不贴死底栏边，
- *   否则胶囊下边缘和底栏下边缘几乎重合，看着像多出一条横线。
+ * ★鼓起幅度 2026-12-07 按用户要求恢复到官方 1.39（v1.0.3.8 起曾被收到 1.06）：
+ *   官方 LiquidBottomTabs 的 pressedScale = 78/56 ≈ 1.39，按下去胶囊明显鼓起。
+ *   1.39 会让 56dp 胶囊长到 ~78dp、鼓出 64dp 底栏上下各 7dp ——
+ *   这是官方的手感，用户明确要回这个幅度。
  */
 private fun pillScale(velocity: Float, press: Float): Pair<Float, Float> {
-    val base = 1f + 0.06f * press.coerceIn(0f, 1f)
+    val base = 1f + 0.39f * press.coerceIn(0f, 1f)
     val stretch = (velocity * 0.09f).coerceIn(-0.12f, 0.12f)
     val squash = (velocity * 0.035f).coerceIn(-0.05f, 0.05f)
     return (base / (1f - stretch)) to (base * (1f - squash))
@@ -487,7 +486,8 @@ fun BottomBar(
                     veilAlpha = if (dark) 0.30f else 0.24f,
                     tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFDCE6FF),
                     tintAlpha = 0.04f, topHighlight = true, showShadow = false,
-                    edgeWidth = 0.4f
+                    edgeWidth = 0.4f,
+                    innerRim = false   // ★去白边：添加钮也不画那圈自绘描边
                 )
                 .safeClickable(onClickLabel = "添加待办", onClick = onAdd),
             contentAlignment = Alignment.Center
@@ -523,8 +523,13 @@ fun BottomBar(
                     backdrop = bd, corner = 26, refract = 22f, depth = true,
                     frost = if (dark) 0.08f else 0.06f, veilAlpha = 0f,
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
-                    tintAlpha = 0.015f, topHighlight = true,
-                    showShadow = false, edgeWidth = 0.42f,
+                    tintAlpha = 0.015f,
+                    // ★2026-12-07 用户要求去掉白框：关掉整个 Highlight 节点
+                    //   （topHighlight=false + edgeWidth=0，库直接 drawContent 跳过），
+                    //   再配 innerRim=false 去掉自绘的那圈描边 —— 底栏边缘不再套白框。
+                    //   注意：斜向高光与白边是同一个 Highlight，会一起消失。
+                    topHighlight = false, showShadow = false, edgeWidth = 0f,
+                    innerRim = false,   // ★去白边：跳过内壁那两道自绘描边
                     exported = barBd,
                     // ★vibrancy：按用户要求开启，提升玻璃背后画面的色彩饱和度。
                     //   实测同场景开/关底栏像素差约 0.4/255，主观差异很小，但效果本身有效。
@@ -640,12 +645,6 @@ fun BottomBar(
                     )
                 }
                 .width(pillWDp).height(pillHDp)
-                .graphicsLayer {
-                    val s = pillScale(shapeVel.value, pressProgress)
-                    scaleX = s.first
-                    scaleY = s.second
-                    translationY = -1.dp.toPx() * pressProgress
-                }
                 .liquidGlassSurface(
                     // ★采样 combined：页面 + 镜像图标 ⇒ 胶囊内部是真·折射后的图标文字
                     backdrop = pillBd,
@@ -672,9 +671,18 @@ fun BottomBar(
                     veilAlpha = if (dark) 0.10f else 0.10f,
                     tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
                     tintAlpha = 0.05f,
-                    topHighlight = true,
+                    // ★同底栏本体：去掉胶囊白边（用户要求），色散仍关（防 11sp 字糊）。
+                    topHighlight = false,
                     showShadow = false,
-                    edgeWidth = 0.42f
+                    edgeWidth = 0f,
+                    innerRim = false,  // ★去白边：胶囊那圈自绘描边也去掉
+                    // ★缩放放库的 layerBlock：连玻璃带采样内容一起缩放，
+                    //   39% 放大时字才不会被裁一半（官方 2.0.2 同款做法）
+                    layerBlock = {
+                        val s = pillScale(shapeVel.value, pressProgress)
+                        scaleX = s.first
+                        scaleY = s.second
+                    }
                 ))
         }
     }

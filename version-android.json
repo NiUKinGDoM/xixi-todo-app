@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.4.3",
-  "version": "1.0.4.3",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.3/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.3/xixi-todo-android.apk",
-  "notes": "【新增】\n- 软件内更新日志补上 v1.0.4.1 / v1.0.4.2 两条\n\n【优化】\n- README 版本号、构建说明与更新日志同步到当前版本\n- 底栏玻璃开启色彩增艳（vibrancy），背后画面颜色更鲜活",
-  "published": "2026-12-07T15:58:00",
-  "versionCode": 47,
+  "tag": "v1.0.4.4",
+  "version": "1.0.4.4",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.4/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.4/xixi-todo-android.apk",
+  "notes": "【优化】\n- 去掉底栏、选中胶囊、添加钮那圈白色描边，玻璃边缘更干净，不再像套了个白框\n- 长按底栏胶囊恢复官方放大手感，玻璃连同里面的图标文字一起放大，字不再被裁掉一半、上下溢出对称",
+  "published": "2026-12-07T17:35:00",
+  "versionCode": 48,
   "date": "2026-12-07"
 }

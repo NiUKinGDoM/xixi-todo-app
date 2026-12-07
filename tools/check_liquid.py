@@ -57,6 +57,15 @@ check("blur 效果链", "blur(radius" in liquid)
 check("效果顺序 lens 先于 blur", liquid.find("lens(") < liquid.find("blur(radius"))
 check("highlight 边缘光", "Highlight(" in liquid and "intensity" in liquid)
 check("graphicsLayer 常驻", "graphicsLayer" in liquid)
+# 底栏/胶囊去白边：innerRim 开关必须存在，且三处调用都传 false（2026-12-07 用户要求）
+check("innerRim 去白边开关", "innerRim: Boolean = true" in liquid and "if (innerRim)" in liquid)
+chrome = read(UI / "TodoChrome.kt")
+check("底栏三处关白边", chrome.count("innerRim = false") == 3)
+# 胶囊放大必须走 layerBlock（库内部绘制层），放外层 graphicsLayer 会导致采样内容不跟着缩放、字被裁一半
+check("layerBlock 缩放透传", "layerBlock: (GraphicsLayerScope.() -> Unit)? = null" in liquid
+      and "layerBlock = layerBlock" in liquid)
+check("胶囊缩放走 layerBlock", "layerBlock = {" in chrome and "pillScale(shapeVel.value, pressProgress)" in chrome)
+check("放大幅度恢复官方 1.39", "0.39f * press" in chrome)
 
 # 2. 不许在 liquidGlassSurface 里用 Modifier.clip（知识库铁律 3）
 #    只查玻璃本体函数体；自绘平面件 glassBar/glassStatic 的 clip 是允许的

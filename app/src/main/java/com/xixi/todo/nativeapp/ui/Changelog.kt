@@ -11,6 +11,9 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.4.4", "2026-12-07",
+            optimized = listOf("去掉底栏、选中胶囊、添加钮那圈白色描边，玻璃边缘更干净，不再像套了个白框",
+                               "长按底栏胶囊恢复官方放大手感，玻璃连同里面的图标文字一起放大，字不再被裁掉一半、上下溢出对称")),
         VersionNote("v1.0.4.3", "2026-12-07",
             added = listOf("软件内更新日志补上 v1.0.4.1 / v1.0.4.2 两条"),
             optimized = listOf("README 版本号、构建说明与更新日志同步到当前版本",
