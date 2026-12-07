@@ -326,7 +326,8 @@ private val strongHighlightProvider: () -> Highlight? = {
         width = 1.0.dp,
         alpha = 1f,
         style = com.kyant.backdrop.highlight.HighlightStyle.Default(
-            intensity = 0.66f,
+            // ★backdrop 2.0.2：intensity 参数改成用 color 的 alpha 表达，亮度语义不变
+            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.66f),
             angle = 45f,
             falloff = 0.9f
         )

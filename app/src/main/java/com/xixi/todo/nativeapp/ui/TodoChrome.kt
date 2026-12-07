@@ -526,6 +526,9 @@ fun BottomBar(
                     tintAlpha = 0.015f, topHighlight = true,
                     showShadow = false, edgeWidth = 0.42f,
                     exported = barBd
+                    // ★backdrop 2.0.2 的 vibrancy() 实测过：同场景开/关底栏像素差仅 0.4/255，
+                    //   肉眼看不出，还多一个 shader pass。不留在正式版；LiquidGlass 的开关保留，
+                    //   以后真需要时显式传 true 即可。
                 ))
 
             // 按压进度：连续值，胶囊据此平滑鼓起

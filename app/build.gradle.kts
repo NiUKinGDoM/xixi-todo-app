@@ -1,12 +1,15 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    // ★AGP 9 内置 Kotlin，不再 apply kotlin-android（AGP 9.0 起强制移除）
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.xixi.todo.nativeapp"
-    compileSdk = 36
+    // ★backdrop 2.0.2 / Compose 1.13 的 AAR 要求 compileSdk ≥ 37.2（37.0 不够）
+    //   AGP 9 用 compileSdkMinor 单独指定 minor 版本，不再是 "37.2" 字符串
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.xixi.todo.nativeapp"
@@ -21,7 +24,7 @@ android {
         //   第三段 = (vc / 11) % 11
         //   第二段 = (vc / 121) % 11
         //   每段 0~10 共 11 个值，满 10 进位 ⇒ 1.0.0.3 → 1.0.0.4 … 1.0.10.10 → 1.1.0.0
-        val vc = 44
+        val vc = 45
         versionCode = vc
         versionName = "1.${(vc / 121) % 11}.${(vc / 11) % 11}.${vc % 11}"
     }
@@ -39,7 +42,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    // ★AGP 9 内置 Kotlin：旧的 kotlinOptions DSL 已移除，改用 compilerOptions
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
+    }
 
     buildFeatures {
         compose = true
@@ -49,7 +57,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.12.0")
@@ -64,7 +72,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // ★液态玻璃：Kyant0/backdrop（AGSL RuntimeShader + lens/blur/highlight）
-    implementation("io.github.kyant0:backdrop:1.0.1")
+    implementation("io.github.kyant0:backdrop:2.0.2")
 
     // WebDAV 同步（坚果云）
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

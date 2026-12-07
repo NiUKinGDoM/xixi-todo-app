@@ -43,6 +43,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
@@ -247,7 +248,8 @@ internal val DefaultHighlightProvider: () -> Highlight? = {
         width = 0.7.dp,
         alpha = 1f,
         style = com.kyant.backdrop.highlight.HighlightStyle.Default(
-            intensity = 0.48f,
+            // ★backdrop 2.0.2：intensity 参数改成用 color 的 alpha 表达，亮度语义不变
+            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.48f),
             angle = 45f,
             falloff = 0.95f
         )
@@ -328,7 +330,13 @@ fun Modifier.liquidGlassSurface(
      *   细笔画上 3~4dp 的色散会把每个字都镶一圈彩边，看着像压坏的印刷品。
      *   几何弯折留着，彩虹去掉 —— 那才是"透过厚玻璃看字"的样子。
      */
-    chromatic: Boolean = true
+    chromatic: Boolean = true,
+    /**
+     * ★backdrop 2.0.2 可用的官方效果：提升玻璃背后画面的色彩饱和度（vibrancy），
+     *   官方 2.0.2 的 LiquidBottomTabs 示例底栏就开了它，玻璃看起来更"活"。
+     *   默认关，避免影响现有玻璃；要开的调用点显式传 true。
+     */
+    vibrancy: Boolean = false
 ): Modifier = composed {
     val isDark = LocalIsDark.current
 
@@ -349,8 +357,10 @@ fun Modifier.liquidGlassSurface(
 
     // 效果链用 remember 锁住：DrawBackdropElement.equals 比的是 lambda 引用，
     // 每次重组新建 lambda ⇒ 每次都判不等 ⇒ 绘制缓存全废（滚动会掉帧）。
-    val effects: BackdropEffectScope.() -> Unit = remember(refract, frost, depth, refractAmount, chromatic) {
+    val effects: BackdropEffectScope.() -> Unit = remember(refract, frost, depth, refractAmount, chromatic, vibrancy) {
         {
+            // ★vibrancy 放最前：先提饱和度，再做折射/模糊，色彩不会被后续效果冲淡
+            if (vibrancy) vibrancy()
             // ★先 lens 再 blur：
             //   lens 会把 padding 设成折射高度（采样时要多取一圈），
             //   blur 之后只在这个外扩范围内生效，边缘不会糊出锯齿。
@@ -420,7 +430,8 @@ fun Modifier.liquidGlassSurface(
                         width = edgeWidth.dp,
                         alpha = 1f,
                         style = com.kyant.backdrop.highlight.HighlightStyle.Default(
-                            intensity = 0.48f,
+                            // ★backdrop 2.0.2：intensity 改成 color 的 alpha，亮度语义不变
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.48f),
                             angle = 45f,
                             falloff = 0.95f
                         )

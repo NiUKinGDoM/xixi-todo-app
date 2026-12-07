@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.4.0",
-  "version": "1.0.4.0",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.0/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.0/xixi-todo-android.apk",
-  "notes": "【修复】\n- 选中胶囊像在底栏上挖了个洞、直接透到页面：胶囊的采样源补上底栏玻璃本体，洞里的画面跟旁边那条玻璃接上了\n- 卡片滚到底栏下面时胶囊那一格折射断层：现在胶囊内外是同一张画面，不再突然变干净\n\n【优化】\n- 底栏玻璃把自己的合成结果导出给胶囊采样，拖拽切换时玻璃跟着走、不错位\n- 巡检脚本补 3 条底栏规则（导出 barBd / 三层 combined / 禁止 layerBackdrop 套壳），防止这个坑再犯",
-  "published": "2026-12-04T20:35:00",
-  "versionCode": 44,
-  "date": "2026-12-04"
+  "tag": "v1.0.4.1",
+  "version": "1.0.4.1",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.1/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.1/xixi-todo-android.apk",
+  "notes": "【优化】\n- 液态玻璃底层库升级到 2.0.2，高光 API 同步适配，底栏观感与折射效果保持不变\n- 编译工具链同步升级：AGP 9.5.3 / Gradle 9.6.0 / Compose BOM 2026.11.01，编译 SDK 提到 37.2\n\n【修复】\n- 旧版编译缓存在升级后可能损坏导致构建失败，已清理并验证全新构建通过",
+  "published": "2026-12-07T15:40:00",
+  "versionCode": 45,
+  "date": "2026-12-07"
 }
