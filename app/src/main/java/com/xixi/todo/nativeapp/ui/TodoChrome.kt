@@ -525,10 +525,10 @@ fun BottomBar(
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
                     tintAlpha = 0.015f, topHighlight = true,
                     showShadow = false, edgeWidth = 0.42f,
-                    exported = barBd
-                    // ★backdrop 2.0.2 的 vibrancy() 实测过：同场景开/关底栏像素差仅 0.4/255，
-                    //   肉眼看不出，还多一个 shader pass。不留在正式版；LiquidGlass 的开关保留，
-                    //   以后真需要时显式传 true 即可。
+                    exported = barBd,
+                    // ★vibrancy：按用户要求开启，提升玻璃背后画面的色彩饱和度。
+                    //   实测同场景开/关底栏像素差约 0.4/255，主观差异很小，但效果本身有效。
+                    vibrancy = true
                 ))
 
             // 按压进度：连续值，胶囊据此平滑鼓起

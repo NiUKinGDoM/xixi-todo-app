@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.3.10**（versionCode 43）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=43 → `1.0.3.10`）
+- 当前版本：**v1.0.4.3**（versionCode 47）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=47 → `1.0.4.3`）
 
 ## 下载与安装
 
@@ -64,7 +64,10 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 
 ## 从源码构建
 
-需要 **Android SDK 34** + **JDK 21**：
+需要 **Android SDK 37.2**（`compileSdk=37` + `compileSdkMinor=2`）+ **JDK 21** +
+**Gradle 9.6.0** + **AGP 9.5.3**（AGP 9 起 Kotlin 内置，不再单独 apply `kotlin-android`）：
+Gradle 发行版与 JDK 放在 `C:/Users/NIU-XC/Desktop/buddy/2026-08-07-13-58-04/`，
+构建前先 `export JAVA_HOME=<jdk-21.0.12 目录>`，否则 Gradle 找不到 java。
 
 ```bash
 gradle assembleDebug
@@ -80,6 +83,7 @@ Debug 包用固定 debug 签名，签名指纹锚在
 
 ```bash
 python tools/check_liquid.py   # Liquid 玻璃静态检查（42 项）
+python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
 真机/模拟器验证脚本在 `tools/`（截图统一输出到 `.tmp-shots/`，不写桌面）。
@@ -106,8 +110,26 @@ app/src/main/java/com/xixi/todo/nativeapp/
     └── liquid/                   # Liquid Glass 实现
 ```
 
-## 版本历史
+## 更新日志
 
-每个版本一个 Release，正文按「新增 / 修复 / 优化」分组，见
-[Releases](https://github.com/NiUKinGDoM/xixi-todo-app/releases)。
-App 内「设置 → 更新日志」可看折叠版完整历史。
+### v1.0.4.3
+- **新增**：软件内更新日志补上 v1.0.4.1 / v1.0.4.2 两条
+- **优化**：README 版本号、构建说明与更新日志同步到当前版本
+- **优化**：底栏玻璃开启色彩增艳（vibrancy），背后画面颜色更鲜活
+
+### v1.0.4.2
+- **优化**：安装包从 18.4 MB 瘦到 1.5 MB —— 开启 R8 代码压缩与资源缩减，并删掉两个从 11 月起就没被引用的宋体字体（各 3.4 MB）
+- **优化**：压缩后逐项真机验证，列表、底栏玻璃折射、添加待办、设置页、云同步配置全部正常
+
+### v1.0.4.1
+- **修复**：旧版编译缓存在依赖升级后可能损坏导致构建失败，已清理并验证全新构建通过
+- **优化**：液态玻璃底层库升级到 2.0.2，高光 API 同步适配，底栏观感与折射效果保持不变
+- **优化**：编译工具链升级到 AGP 9.5.3 / Gradle 9.6.0 / Compose BOM 2026.11.01，编译 SDK 提到 37.2
+
+### v1.0.4.0
+- **修复**：选中胶囊像在底栏上挖洞、直接透到页面 —— 采样源补上底栏玻璃本体
+- **修复**：卡片滚到底栏下面时胶囊那一格折射断层 —— 胶囊内外改为同一张画面
+- **优化**：底栏玻璃导出合成结果给胶囊采样，拖拽切换时不错位
+
+更早版本见 [Releases](https://github.com/NiUKinGDoM/xixi-todo-app/releases)；
+App 内「设置 → 更新日志」有从第一版起的完整折叠版历史。
