@@ -24,15 +24,19 @@ android {
         //   第三段 = (vc / 11) % 11
         //   第二段 = (vc / 121) % 11
         //   每段 0~10 共 11 个值，满 10 进位 ⇒ 1.0.0.3 → 1.0.0.4 … 1.0.10.10 → 1.1.0.0
-        val vc = 45
+        val vc = 46
         versionCode = vc
         versionName = "1.${(vc / 121) % 11}.${(vc / 11) % 11}.${vc % 11}"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // ★2026-12-07 开 R8 代码压缩 + 资源缩减：
+            //   项目无 Gson/Moshi/Room/序列化框架，::class.java 全是系统 API，
+            //   R8 无可误伤点。字体资源早已不用（Theme.kt 用 FontFamily.Default），
+            //   一并删掉，包体从 18MB 砍下来。
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }

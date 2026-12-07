@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.4.1",
-  "version": "1.0.4.1",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.1/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.1/xixi-todo-android.apk",
-  "notes": "【优化】\n- 液态玻璃底层库升级到 2.0.2，高光 API 同步适配，底栏观感与折射效果保持不变\n- 编译工具链同步升级：AGP 9.5.3 / Gradle 9.6.0 / Compose BOM 2026.11.01，编译 SDK 提到 37.2\n\n【修复】\n- 旧版编译缓存在升级后可能损坏导致构建失败，已清理并验证全新构建通过",
-  "published": "2026-12-07T15:40:00",
-  "versionCode": 45,
+  "tag": "v1.0.4.2",
+  "version": "1.0.4.2",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.2/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.2/xixi-todo-android.apk",
+  "notes": "【优化】\n- 安装包从 18.4 MB 瘦到 1.5 MB：开启代码压缩与资源缩减，并移除两个从 11 月起就没被引用的宋体字体（各 3.4 MB）\n- 压缩后逐项真机验证：列表、底栏玻璃折射、添加待办、设置页、云同步配置全部正常",
+  "published": "2026-12-07T15:55:00",
+  "versionCode": 46,
   "date": "2026-12-07"
 }

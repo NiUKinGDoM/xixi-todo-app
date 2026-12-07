@@ -168,7 +168,8 @@ private val DarkColors = darkColorScheme(
 //   不要在别处再写 fontFamily，否则就是又一处"和 Web 对不上"。
 // ★2026-11-27 用户：「换无衬线」。待办是效率工具，宋体（徒步小记那套）在这里不合适。
 //   FontFamily.Default 在 Android 上中文=系统黑体(NotoSansCJK)、英文=Roboto，都是无衬线。
-//   宋体字体文件保留不删，以后若要用回只需换回这个 FontFamily。
+//   2026-12-07：两个宋体 ttf 已删（3.4MB×2，从 11 月起就没被引用）。
+//   以后真要换回宋体，需重新放入字体文件并改这里为 FontFamily(...)。
 val AppSans = FontFamily.Default
 
 /** 无衬线不需要额外字距（0.02em 是宋体为了呼吸感才加的） */
