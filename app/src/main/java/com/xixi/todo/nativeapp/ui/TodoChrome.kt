@@ -539,14 +539,30 @@ fun BottomBar(
                     vibrancy = true
                 ))
 
-            // 按压进度：连续值，胶囊据此平滑鼓起
+            // ★2026-12-08 双击底栏回弹（徒步小记同款）：短按/双击也让胶囊鼓起再弹回。
+            //   原来 pressProgress 只由 dragging 驱动 —— 短按和连点两下完全不触发，
+            //   所以用户「没压扁」。照徒步小记在 Row 上用最底层 awaitPointerEvent(Initial)
+            //   独立检测"手指在不在"，不消费事件，跟 detectDragGestures / clickable 不打架。
+            var pointerDown by remember { mutableStateOf(false) }
+            // 按压进度：连续值，胶囊据此平滑鼓起。spring 0.38/620 低于临界阻尼，
+            // 松手冲过头再收 —— 那一哆嗦就是回弹手感（连点两下每下都有）。
             val pressProgress by animateFloatAsState(
-                targetValue = if (dragging) 1f else 0f,
-                animationSpec = spring(0.60f, 250f), label = "pillPress")
+                targetValue = if (dragging || pointerDown) 1f else 0f,
+                animationSpec = spring(0.38f, 620f), label = "pillPress")
 
             // ② 图标文字（可见的那一份）—— 必须先画，胶囊（④）画在它上面
             //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
-            Row(Modifier.fillMaxSize().padding(pad).pointerInput(tabW) {
+            Row(Modifier.fillMaxSize().padding(pad)
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            pointerDown = e.changes.any { it.pressed }
+                        }
+                    }
+                }
+                .pointerInput(tabW) {
                 detectDragGestures(
                     onDragStart = {
                         // ★按压震动默认开：统一走 SafeTap（尊重「震动反馈」开关，默认 true），

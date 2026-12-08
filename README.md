@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.4.5**（versionCode 49）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=49 → `1.0.4.5`）
+- 当前版本：**v1.0.4.6**（versionCode 50）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=50 → `1.0.4.6`）
 
 ## 下载与安装
 
@@ -111,6 +111,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.4.6
+- **优化**：底栏按钮加上徒步小记同款按压回弹 —— 按下选中胶囊鼓起、图标文字跟着放大，松手弹回并轻微过冲；连点两下回顶时每下都有反馈
+- **优化**：太阳图标改成参数化对称绘制，8 条光芒严格对称，修掉其中一条射线看着歪的问题
 
 ### v1.0.4.5
 - **优化**：去掉底栏玻璃的磨砂模糊，背后画面清晰可见，只剩真折射和色彩增艳，玻璃质感不变

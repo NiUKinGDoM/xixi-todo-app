@@ -17,11 +17,8 @@ import androidx.compose.ui.semantics.semantics
  * （那套跟徒步小记撞脸）。统一 1.8 描边、圆头圆角，24 网格。
  */
 // Lucide 官方 24x24 图标 path（ISC 许可，github.com/lucide-icons/lucide）
-// 太阳：Lucide 原版是「1 圆 + 8 条独立 path」，合并时必须全部用绝对坐标 M，
-// 否则相对 m 会接着上一条终点算，射线位置全乱。圆用 drawCircle 单独画。
-private const val LUCIDE_SUN_RAYS =
-    "M12 2L12 4M12 20L12 22M4.93 4.93L6.34 6.34M17.66 17.66L19.07 19.07" +
-    "M2 12L4 12M20 12L22 12M6.34 17.66L4.93 19.07M19.07 4.93L17.66 3.52"
+// ★太阳不再用 Lucide path 字符串（2026-12-08）：8 条射线靠 cos/sin 参数化生成，
+//   端点数学上严格对称，根除「有一条射线歪」的隐患。月亮仍用官方 path。
 private const val LUCIDE_MOON =
     "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"
 
@@ -101,31 +98,40 @@ fun TodoIcon(
                 drawCircle(tint, px(2.6f), Offset(px(15f), px(12f)))
                 drawCircle(tint, px(2.6f), Offset(px(10.5f), px(17f)))
             }
-            // ★太阳/月亮统一用 Lucide 官方图标（github.com/lucide-icons/lucide，ISC 许可）。
-            //   PathParser 解析官方 24x24 网格坐标，再用 DrawScope.scale 整体缩放。
-            //   ⚠️ 上一版用 Matrix.values[4] 当 scaleY 是错的（Compose Matrix 列主序，
-            //      scaleY 在 [5]），导致 Y 没缩放、图形飞出方框。改用 DrawScope.scale：
-            //      路径 + 描边一起缩放，不用担心矩阵下标，也不会变形。
-            TodoIcon.SUN, TodoIcon.MOON -> {
-                val data = if (icon == TodoIcon.SUN) LUCIDE_SUN_RAYS else LUCIDE_MOON
-                val official = androidx.compose.ui.graphics.vector.PathParser()
-                    .parsePathString(data).toPath()
-                // 网格单位描边（1.8），scale(u) 后正好等于 1.8f*u 像素
+            // ★太阳：参数化绘制（2026-12-08）。
+            //   8 条射线用 cos/sin 从圆心等角算出端点，半径统一，数学上严格对称 ——
+            //   不再依赖 Lucide 那串 path（用户报「有一条射线歪」，实测是 path 拼接精度/
+            //   抗锯齿的锅）。中心圆 r=4，射线 r=6.5→10.5（网格），描边仍 1.8。
+            TodoIcon.SUN -> {
                 val gridStroke = Stroke(
                     width = 1.8f,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                     join = androidx.compose.ui.graphics.StrokeJoin.Round
                 )
-                // ★★pivot 必须是 Offset.Zero！DrawScope.scale 默认 pivot=Center（画布中心），
-                //   而官方 path 坐标是 0..24 网格、原点在左上角。以画布中心为轴缩放 u 倍
-                //   会把图形推出边界（这就是"飞出方框"的真正原因，SVG 验证没发现因为
-                //   SVG 的 transform=scale 默认以原点为中心，和 Compose 不一样）。
+                drawCircle(tint, radius = px(4f),
+                    center = Offset(px(12f), px(12f)), style = stroke)
+                for (k in 0 until 8) {
+                    val a = k * Math.PI / 4f
+                    val dx = Math.cos(a).toFloat()
+                    val dy = Math.sin(a).toFloat()
+                    line(floatArrayOf(
+                        12f + 6.5f * dx, 12f + 6.5f * dy,
+                        12f + 10.5f * dx, 12f + 10.5f * dy
+                    ))
+                }
+            }
+            // 月亮：Lucide 官方 path（PathParser 解析 24x24 网格，再整体缩放）。
+            //   ⚠️ 用 DrawScope.scale(pivot=Offset.Zero) 而非 Matrix：矩阵列主序下标
+            //   容易搞错（scaleY 在 [5] 不在 [4]），pivot 用 Center 会把图形推出边界。
+            TodoIcon.MOON -> {
+                val official = androidx.compose.ui.graphics.vector.PathParser()
+                    .parsePathString(LUCIDE_MOON).toPath()
+                val gridStroke = Stroke(
+                    width = 1.8f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    join = androidx.compose.ui.graphics.StrokeJoin.Round
+                )
                 scale(scale = u, pivot = Offset.Zero) {
-                    if (icon == TodoIcon.SUN) {
-                        // Lucide sun 的中心圆：cx=12 cy=12 r=4（网格单位）
-                        drawCircle(tint, radius = 4f,
-                            center = Offset(12f, 12f), style = gridStroke)
-                    }
                     drawPath(official, tint, style = gridStroke)
                 }
             }

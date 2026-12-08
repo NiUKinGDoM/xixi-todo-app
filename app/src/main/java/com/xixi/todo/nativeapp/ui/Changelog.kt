@@ -11,6 +11,9 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.4.6", "2026-12-08",
+            optimized = listOf("底栏按钮加上徒步小记同款按压回弹：按下选中胶囊鼓起、图标文字跟着放大，松手弹回并轻微过冲，连点两下回顶时每下都有反馈",
+                               "太阳图标改成参数化对称绘制，8 条光芒严格对称，修掉其中一条射线看着歪的问题")),
         VersionNote("v1.0.4.5", "2026-12-07",
             optimized = listOf("去掉底栏玻璃的磨砂模糊，背后画面清晰可见，只剩真折射和色彩增艳，玻璃质感不变")),
         VersionNote("v1.0.4.4", "2026-12-07",
