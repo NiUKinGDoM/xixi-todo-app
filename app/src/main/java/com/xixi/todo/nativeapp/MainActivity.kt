@@ -69,4 +69,22 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * ★2026-12-10 退出/切后台前把 2 秒防抖内还没推的改动补推上去（对齐桌面 flush_sync）。
+     * 不依赖 Compose 的 pushJob（进程被杀协程就没了），直接从磁盘读最新数据推一次，幂等。
+     * 后台线程 + 限时等 5 秒：网络不通也不能卡住退出。
+     */
+    override fun onStop() {
+        super.onStop()
+        // ★后台线程跑，绝不在主线程 join —— onStop 是主线程回调，
+        //   join(5s) 会直接 ANR。进程通常在 onStop 后还会存活几秒，够网络请求完成；
+        //   真被立刻杀掉也没关系：下次启动靠时间戳反推，数据不会丢。
+        try {
+            Thread({
+                try { com.xixi.todo.nativeapp.data.TodoSync.flushOnExit(this) }
+                catch (ignored: Throwable) {}
+            }, "sync-flush-on-exit").start()
+        } catch (ignored: Throwable) {}
+    }
 }

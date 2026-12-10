@@ -120,7 +120,11 @@ object ReminderScheduler {
             if (due.isBefore(today)) {
                 key = "${t.id}|${t.due}|overdue|$today"
                 if (key in seen) continue
-                fireAt = now.plusMinutes(1)
+                // ★2026-12-10：逾期项原来每次重排都 now+1分钟 —— 用户频繁编辑待办时
+                //   重排不断触发，闹钟被一次次推到未来，永远不响。改成固定当天 9:00；
+                //   已过 9 点就立即响（+5s）。同一天多次重排时间不再往后漂。
+                val fixed = LocalDateTime.of(today, java.time.LocalTime.of(9, 0))
+                fireAt = if (fixed.isBefore(now)) now.plusSeconds(5) else fixed
             } else {
                 // ★未来日期也排（原来直接 continue，跨天/重启后再没机会排 → 永远不提醒）
                 key = "${t.id}|${t.due}|${if (t.time.isBlank()) "day" else t.time}"

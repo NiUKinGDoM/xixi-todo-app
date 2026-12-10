@@ -304,12 +304,37 @@ object TodoStore {
 
     fun writeMeta(ctx: Context, updatedAt: Long) {
         try {
-            File(ctx.filesDir, "todos.meta.json").writeText(
-                JSONObject().put("updatedAt", updatedAt).put("device", "android").toString(2),
-                Charsets.UTF_8
-            )
+            existingMeta(ctx).put("updatedAt", updatedAt).put("device", "android").also { writeMetaJson(ctx, it) }
         } catch (t: Throwable) {
             android.util.Log.e(TAG, "写同步元数据失败", t)
+        }
+    }
+
+    private fun metaFile(ctx: Context) = File(ctx.filesDir, "todos.meta.json")
+
+    private fun existingMeta(ctx: Context): JSONObject = try {
+        val f = metaFile(ctx)
+        if (f.exists()) JSONObject(f.readText(Charsets.UTF_8)) else JSONObject()
+    } catch (t: Throwable) { JSONObject() }
+
+    private fun writeMetaJson(ctx: Context, o: JSONObject) {
+        metaFile(ctx).writeText(o.toString(2), Charsets.UTF_8)
+    }
+
+    /**
+     * ★2026-12-10 记录「最后一次成功推上云的时间」。退出前 flush 靠它判断
+     * 有没有还没推的改动：updatedAt > pushedAt 才需要补推，避免每次切后台都白传一遍。
+     * 老 meta 没这个字段时返回 0（会被当成"有未推改动"推一次，之后就正常了）。
+     */
+    fun readPushedAt(ctx: Context): Long = try {
+        existingMeta(ctx).optLong("pushedAt", 0L)
+    } catch (t: Throwable) { 0L }
+
+    fun markPushed(ctx: Context, at: Long) {
+        try {
+            existingMeta(ctx).put("pushedAt", at).also { writeMetaJson(ctx, it) }
+        } catch (t: Throwable) {
+            android.util.Log.e(TAG, "记推送时间失败", t)
         }
     }
 }

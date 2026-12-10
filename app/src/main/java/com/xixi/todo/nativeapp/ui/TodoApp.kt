@@ -209,6 +209,16 @@ fun TodoApp(
             if (saved) TodoStore.writeMeta(ctx, now)
             if (saved) {
                 com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, parsed)
+                // ★2026-12-10 导入/恢复的数据也要推上云：原来只写本地 meta，
+                //   不退出 App 就永远不同步，另一端看不到恢复的数据。
+                //   这里直接推（不能调 persist —— 局部函数不能前向引用）。
+                val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
+                if (cfg.ready) {
+                    val r = withContext(Dispatchers.IO) {
+                        TodoSync.upload(ctx, TodoStore.serialize(parsed), now)
+                    }
+                    if (r.first) withContext(Dispatchers.IO) { TodoStore.markPushed(ctx, now) }
+                }
                 withContext(Dispatchers.Main) {
                     todos.clear(); todos.addAll(parsed)
                     AppToast.show("已恢复 ${parsed.size} 条待办")
@@ -252,7 +262,10 @@ fun TodoApp(
                     val now = System.currentTimeMillis()
                     val r = withContext(Dispatchers.IO) { TodoSync.upload(ctx, latest, now) }
                     if (r.first) {
-                        withContext(Dispatchers.IO) { TodoStore.writeMeta(ctx, now) }
+                        withContext(Dispatchers.IO) {
+                            TodoStore.writeMeta(ctx, now)
+                            TodoStore.markPushed(ctx, now)
+                        }
                     } else {
                         AppToast.show("云同步失败：${r.second}")
                     }
@@ -279,7 +292,18 @@ fun TodoApp(
                     //   云端空数据无声覆盖，判本地新反推上云（与桌面 app.py 同一条保护）。
                     val localHasData = localFileExists && localFile.length() > 2
                     val localUnprotected = localTs == 0L && localHasData
-                    val localIsNewer = (remote.updatedAt > 0L && remote.updatedAt <= localTs && localFileExists)
+                    // ★2026-12-10 对齐桌面版 sync_pull：两端时间戳相等 = 已经同步过，
+                    //   直接收工。原来只判 <=，相等时会被当成「本地新」白反推一遍云端，
+                    //   每次开 App 都弹一次「本地更新，已推到云端」，同步状态也乱闪。
+                    if (remote.updatedAt > 0L && remote.updatedAt == localTs && localFileExists) {
+                        withContext(Dispatchers.Main) {
+                            todos.clear(); todos.addAll(
+                                withContext(Dispatchers.IO) { TodoStore.load(ctx) })
+                            AppToast.show("已是最新")
+                        }
+                        return@LaunchedEffect
+                    }
+                    val localIsNewer = (remote.updatedAt > 0L && remote.updatedAt < localTs && localFileExists)
                         || localUnprotected
                     withContext(Dispatchers.IO) {
                         if (localIsNewer) {
@@ -287,7 +311,10 @@ fun TodoApp(
                             val local = TodoStore.load(ctx)
                             val now = System.currentTimeMillis()
                             val r = TodoSync.upload(ctx, TodoStore.serialize(local), now)
-                            if (r.first) TodoStore.writeMeta(ctx, now)
+                            if (r.first) {
+                                TodoStore.writeMeta(ctx, now)
+                                TodoStore.markPushed(ctx, now)
+                            }
                             withContext(Dispatchers.Main) {
                                 todos.clear(); todos.addAll(local)
                                 AppToast.show(if (r.first) "本地更新，已推到云端" else "反推失败：${r.second}")
@@ -298,8 +325,10 @@ fun TodoApp(
                             val backup = TodoStore.backupBeforeOverwrite(ctx)
                             val saved = TodoStore.save(ctx, parsed)
                             if (saved) {
-                                TodoStore.writeMeta(ctx,
-                                    if (remote.updatedAt > 0L) remote.updatedAt else System.currentTimeMillis())
+                                val syncedAt = if (remote.updatedAt > 0L) remote.updatedAt
+                                               else System.currentTimeMillis()
+                                TodoStore.writeMeta(ctx, syncedAt)
+                                TodoStore.markPushed(ctx, syncedAt)
                             }
                             withContext(Dispatchers.Main) {
                                 if (saved) todos.clear(); todos.addAll(parsed)
@@ -336,6 +365,11 @@ fun TodoApp(
     // ★key 用数据内容而不是 size：云端改了某条的 due/time 但条数不变时也要重排
     val todosRevision = todos.joinToString("|") { "${it.id}:${it.due}:${it.time}:${it.done}" }
     LaunchedEffect(todosRevision) {
+        // ★2026-12-10 首帧 todos 是空的但磁盘有数据 = 还没加载完。此时重排会把已排好的
+        //   提醒全部 cancel（离线打开尤其明显，闹钟直接全丢）。跳过这一帧，等数据加载后
+        //   revision 变化再排。磁盘也空（首次安装）时排空列表无害，不跳过。
+        if (todos.isEmpty() && withContext(Dispatchers.IO) { TodoStore.load(ctx).isNotEmpty() })
+            return@LaunchedEffect
         withContext(Dispatchers.IO) {
             com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, todos.toList())
         }
@@ -512,7 +546,6 @@ fun TodoApp(
                     TopBar(
                         title = appTitle,
                         onEditTitle = { showRename = true },
-                        count = todos.count { !it.done },
                         isDark = isDark,
                         onToggleTheme = onToggleTheme,
                         onSettings = { showSettings = true },

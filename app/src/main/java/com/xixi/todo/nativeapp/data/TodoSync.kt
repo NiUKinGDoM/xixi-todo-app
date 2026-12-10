@@ -148,6 +148,40 @@ object TodoSync {
         }
     }
 
+    /**
+     * ★2026-12-10 退出前强制推送（对齐桌面版 flush_sync）。
+     *
+     * 手机端原来只有 persist() 里的 2 秒防抖 pushJob：改完待办立刻按返回退出时，
+     * delay(2000) 还没到就被系统连进程一起杀掉 → 本地已存、云端还是旧的。
+     * 下次启动虽然能靠时间戳反推回来，但若这期间桌面版改过数据推上云，
+     * 手机本地那次改动就被当成旧数据覆盖，真丢。
+     *
+     * 这里直接从磁盘读最新数据推一次（幂等，重复推无害），不依赖 Compose 协程。
+     * 同步执行，调用方在 onStop 的后台线程里跑并限时等待。
+     */
+    fun flushOnExit(ctx: Context): Pair<Boolean, String> {
+        val c = load(ctx)
+        if (!c.ready) return false to "未配置同步"
+        // 只在本地有改动还没推时才补推：updatedAt（最后一次本地改动）> pushedAt（最后一次成功推送）。
+        // 老 meta 没 pushedAt 时 readPushedAt=0，会推一次补上标记，之后切后台就不白传了。
+        val localAt = TodoStore.readMeta(ctx)
+        val pushedAt = TodoStore.readPushedAt(ctx)
+        if (localAt <= pushedAt) return false to "无未推送改动"
+        return try {
+            val content = TodoStore.serialize(TodoStore.load(ctx))
+            val now = System.currentTimeMillis()
+            val r = upload(ctx, content, now)
+            if (r.first) {
+                // ★推送成功只记 pushedAt，不改 updatedAt —— 后者代表"本地最后改动时间"，
+                //   改了会抹掉"是否还有未推改动"的判断依据。
+                TodoStore.markPushed(ctx, now)
+                true to "退出前已同步"
+            } else r
+        } catch (e: Exception) {
+            false to (e.message ?: "退出同步失败")
+        }
+    }
+
     /** 下载数据 + 时间戳。云端没 meta 时 updatedAt=0（按旧规则处理）。 */
     fun download(ctx: Context): Pair<Pull?, String> {
         val c = load(ctx)

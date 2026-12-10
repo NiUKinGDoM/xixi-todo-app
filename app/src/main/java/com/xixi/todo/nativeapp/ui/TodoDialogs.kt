@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -240,6 +241,25 @@ fun SettingsDialog(
 ) {
     var cfg by remember { mutableStateOf(TodoSync.load(ctx)) }
     var busy by remember { mutableStateOf(false) }
+    // ★2026-12-10 同步状态栏（对齐桌面版 syncStatusText）：手机端原来只有一闪而过的
+    //   Toast，用户根本不知道到底同步没同步。这里常驻显示「上次同步 HH:MM」/「未配置」/失败。
+    var syncStatus by remember { mutableStateOf("") }
+    var syncFailed by remember { mutableStateOf(false) }
+    // 打开设置页 / 配置变化时读一次本地 meta 时间戳
+    LaunchedEffect(cfg.url, cfg.user) {
+        val ready = cfg.configured && cfg.pass.isNotBlank()
+        if (!ready) {
+            syncStatus = if (cfg.configured) "已配置（改动自动上传）" else "未配置"
+            syncFailed = false
+        } else {
+            val ts = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+            syncStatus = if (ts > 0L) {
+                val d = java.util.Date(ts)
+                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                "上次同步 ${fmt.format(d)}"
+            } else "已配置（改动自动上传）"
+        }
+    }
     // ★云同步折叠：默认收起，弹窗一下矮一大截
     var syncExpanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -293,6 +313,13 @@ fun SettingsDialog(
                     )
                 }
             }
+            // ★同步状态常驻：打开设置页就能看到上次同步时间，不用靠一闪而过的 Toast
+            if (syncStatus.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(syncStatus,
+                    color = if (syncFailed) com.xixi.todo.nativeapp.ui.theme.DangerRed else InkMuted,
+                    fontSize = Type.TINY)
+            }
             if (syncExpanded) {
             Spacer(Modifier.height(10.dp))
             Text("服务器地址", color = InkSecondary, fontSize = Type.TINY)
@@ -317,8 +344,70 @@ fun SettingsDialog(
             Row(Modifier.fillMaxWidth()) {
                 Box(Modifier.weight(1f)) {
                     GlassButton("保存配置", primary = true, onClick = {
-                        TodoSync.save(ctx, cfg)   // 本地写入，很快，不需要 IO
-                        AppToast.show("配置已保存")
+                        if (busy) return@GlassButton
+                        busy = true
+                        scope.launch {
+                            withContext(Dispatchers.IO) { TodoSync.save(ctx, cfg) }
+                            // ★2026-12-10 对齐桌面版 autoSyncPull：保存配置后自动拉一次，
+                            //   走「谁新用谁」(force=0)，绝不因为刚填配置就覆盖本地新数据。
+                            //   与 App 启动同步同一套判定：本地新→不覆盖；云端新→备份后覆盖；相等→跳过。
+                            if (cfg.ready) {
+                                syncStatus = "正在连接云端…"
+                                val r = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
+                                val pull = r.first
+                                if (pull == null) {
+                                    syncFailed = true
+                                    syncStatus = "云端无数据：${r.second}"
+                                } else {
+                                    val list = withContext(Dispatchers.IO) { TodoStore.parse(pull.content) }
+                                    if (list == null) {
+                                        syncFailed = true
+                                        syncStatus = "云端格式不对，未同步"
+                                    } else {
+                                        val localTs = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+                                        val localFile = java.io.File(ctx.filesDir, TodoStore.FILE_NAME)
+                                        val localHasData = localFile.exists() && localFile.length() > 2
+                                        val remoteTs = pull.updatedAt
+                                        // ★云端无 meta(ts=0) 或本地无数据 → 用云端；两端 ts 相等 → 跳过；
+                                        //   本地有数据且 ts 更新 → 判本地新，不覆盖（对齐桌面 sync_pull force=0）。
+                                        val cloudWins = remoteTs <= 0L || !localHasData || remoteTs > localTs
+                                        val same = remoteTs > 0L && remoteTs == localTs && localHasData
+                                        when {
+                                            same -> {
+                                                syncFailed = false
+                                                syncStatus = "已是最新（${list.size} 条）"
+                                            }
+                                            !cloudWins -> {
+                                                syncFailed = false
+                                                syncStatus = "本地数据更新，未覆盖云端"
+                                            }
+                                            else -> {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    val backup = TodoStore.backupBeforeOverwrite(ctx)
+                                                    val saved = TodoStore.save(ctx, list)
+                                                    val ts = if (remoteTs > 0L) remoteTs else System.currentTimeMillis()
+                                                    if (saved) {
+                                                        TodoStore.writeMeta(ctx, ts)
+                                                        TodoStore.markPushed(ctx, ts)
+                                                    }
+                                                    Triple(list, ts, backup.isNotBlank())
+                                                }
+                                                withContext(Dispatchers.Main) {
+                                                    onSynced(result.first, result.second)
+                                                }
+                                                syncFailed = false
+                                                val d = java.util.Date(result.second)
+                                                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                                syncStatus = "已自动同步 ${result.first.size} 条 · ${fmt.format(d)}" +
+                                                    (if (result.third) "（已备份）" else "")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            AppToast.show("配置已保存")
+                            busy = false
+                        }
                     })
                 }
                 Spacer(Modifier.width(8.dp))
@@ -329,7 +418,10 @@ fun SettingsDialog(
                         scope.launch {
                             // ★先落盘表单配置：原来按钮读的是旧配置，改了地址/密码测的还是旧的
                             withContext(Dispatchers.IO) { TodoSync.save(ctx, cfg) }
+                            syncStatus = "正在连接…"
                             val r = withContext(Dispatchers.IO) { TodoSync.test(ctx) }
+                            syncFailed = !r.first
+                            syncStatus = if (r.first) "连接正常" else "连接失败：${r.second}"
                             AppToast.show(if (r.first) "连接正常" else "失败：${r.second}")
                             busy = false
                         }
@@ -343,6 +435,7 @@ fun SettingsDialog(
                         if (busy) return@GlassButton
                         busy = true
                         scope.launch {
+                            syncStatus = "正在上传…"
                             val now = System.currentTimeMillis()
                             val r = withContext(Dispatchers.IO) {
                                 TodoSync.save(ctx, cfg)
@@ -350,7 +443,16 @@ fun SettingsDialog(
                                 TodoSync.upload(ctx, content, now)
                             }
                             // 上传成功才写本地 meta（对齐桌面 _do_push）
-                            if (r.first) withContext(Dispatchers.IO) { TodoStore.writeMeta(ctx, now) }
+                            if (r.first) withContext(Dispatchers.IO) {
+                                TodoStore.writeMeta(ctx, now)
+                                TodoStore.markPushed(ctx, now)
+                            }
+                            syncFailed = !r.first
+                            syncStatus = if (r.first) {
+                                val d = java.util.Date(now)
+                                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                                "已上传 · ${fmt.format(d)}"
+                            } else "上传失败：${r.second}"
                             AppToast.show(if (r.first) "已上传" else "失败：${r.second}")
                             busy = false
                         }
@@ -362,16 +464,21 @@ fun SettingsDialog(
                         if (busy) return@GlassButton
                         busy = true
                         scope.launch {
+                            syncStatus = "正在下载…"
                             withContext(Dispatchers.IO) { TodoSync.save(ctx, cfg) }
                             val r = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
                             val pull = r.first
                             if (pull == null) {
+                                syncFailed = true
+                                syncStatus = "下载失败：${r.second}"
                                 AppToast.show("失败：${r.second}")
                                 busy = false
                                 return@launch
                             }
                             val list = withContext(Dispatchers.IO) { TodoStore.parse(pull.content) }
                             if (list == null) {
+                                syncFailed = true
+                                syncStatus = "云端格式不对，未同步"
                                 AppToast.show("云端格式不对")
                                 busy = false
                                 return@launch
@@ -382,12 +489,17 @@ fun SettingsDialog(
                                 val backup = TodoStore.backupBeforeOverwrite(ctx)
                                 val saved = TodoStore.save(ctx, list)
                                 val ts = if (pull.updatedAt > 0L) pull.updatedAt else System.currentTimeMillis()
-                                if (saved) TodoStore.writeMeta(ctx, ts)
+                                if (saved) {
+                                    TodoStore.writeMeta(ctx, ts)
+                                    TodoStore.markPushed(ctx, ts)
+                                }
                                 Triple(list, ts,
                                     if (!saved) "写入本地失败"
                                     else "已从云端同步 ${list.size} 条" +
                                         (if (backup.isNotBlank()) "（已备份）" else ""))
                             }
+                            syncFailed = result.second <= 0L
+                            syncStatus = result.third
                             AppToast.show(result.third)
                             onSynced(result.first, result.second)  // 刷新内存，不用重启
                             busy = false

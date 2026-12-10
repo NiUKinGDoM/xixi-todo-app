@@ -172,7 +172,7 @@ fun MultiSelectBar(
 }
 
 @Composable
-fun TopBar(title: String, count: Int, isDark: Boolean, onToggleTheme: () -> Unit,
+fun TopBar(title: String, isDark: Boolean, onToggleTheme: () -> Unit,
            onSettings: () -> Unit, onEditTitle: () -> Unit = {}, modifier: Modifier = Modifier) {
     val bd = LocalContentBackdrop.current
     val dark = isDark
@@ -239,14 +239,7 @@ fun TopBar(title: String, count: Int, isDark: Boolean, onToggleTheme: () -> Unit
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
             Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier.height(28.dp).glassStatic(corner = Radii.PILL, veil = 0.35f, flat = true)
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("未完成 $count", color = InkSecondary, fontSize = Type.CAPTION)
-            }
-            Spacer(Modifier.width(6.dp))
+            // ★2026-12-10 用户要求去掉顶栏「未完成 N」数量框，标题右边直接放主题/设置钮。
             // 深浅主题切换钮（方玻璃，跟设置同一套），放在设置按钮旁边
             Box(
                 Modifier
