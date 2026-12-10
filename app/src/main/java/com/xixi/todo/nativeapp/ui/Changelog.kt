@@ -11,6 +11,10 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.4.8", "2026-12-10",
+            fixed = listOf("两端同步最终对齐：设置页保存配置后若本地数据更新，现在会反推上云（之前只提示不推，云端还是旧数据）",
+                           "上传期间又改了数据时不再用旧时间戳覆盖新时间戳，避免下次同步误判"),
+            optimized = listOf("桌面仓库里的手机版更新清单同步到当前版本，桌面用户不会再被引导下载旧 APK")),
         VersionNote("v1.0.4.7", "2026-12-10",
             fixed = listOf("离线打开 App 时首帧空列表会把已排好的提醒全取消，导致闹钟丢失",
                            "逾期任务的提醒时间每次重排都被推到未来 1 分钟，频繁编辑就永远不响",

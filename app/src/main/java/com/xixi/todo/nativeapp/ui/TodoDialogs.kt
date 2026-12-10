@@ -368,8 +368,9 @@ fun SettingsDialog(
                                         val localFile = java.io.File(ctx.filesDir, TodoStore.FILE_NAME)
                                         val localHasData = localFile.exists() && localFile.length() > 2
                                         val remoteTs = pull.updatedAt
-                                        // ★云端无 meta(ts=0) 或本地无数据 → 用云端；两端 ts 相等 → 跳过；
-                                        //   本地有数据且 ts 更新 → 判本地新，不覆盖（对齐桌面 sync_pull force=0）。
+                                        // ★2026-12-10 与桌面 autoSyncPull→sync_pull(force=0) 完全对齐：
+                                        //   云端无 meta(ts=0) 或本地无数据 → 用云端；ts 相等 → 跳过；
+                                        //   本地有数据且 ts 更新 → 判本地新，**反推上云**（不是只提示）。
                                         val cloudWins = remoteTs <= 0L || !localHasData || remoteTs > localTs
                                         val same = remoteTs > 0L && remoteTs == localTs && localHasData
                                         when {
@@ -378,8 +379,26 @@ fun SettingsDialog(
                                                 syncStatus = "已是最新（${list.size} 条）"
                                             }
                                             !cloudWins -> {
-                                                syncFailed = false
-                                                syncStatus = "本地数据更新，未覆盖云端"
+                                                // 本地新 → 不覆盖本地，把本地数据推上云（桌面 sync_pull 同款）
+                                                val pushed = withContext(Dispatchers.IO) {
+                                                    val local = TodoStore.load(ctx)
+                                                    val now = System.currentTimeMillis()
+                                                    val r = TodoSync.upload(ctx, TodoStore.serialize(local), now)
+                                                    if (r.first) {
+                                                        TodoStore.writeMeta(ctx, now)
+                                                        TodoStore.markPushed(ctx, now)
+                                                    }
+                                                    Pair(r.first, r.second)
+                                                }
+                                                withContext(Dispatchers.Main) {
+                                                    onSynced(
+                                                        withContext(Dispatchers.IO) { TodoStore.load(ctx) },
+                                                        withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+                                                    )
+                                                }
+                                                syncFailed = !pushed.first
+                                                syncStatus = if (pushed.first) "本地更新，已推到云端"
+                                                             else "反推失败：${pushed.second}"
                                             }
                                             else -> {
                                                 val result = withContext(Dispatchers.IO) {

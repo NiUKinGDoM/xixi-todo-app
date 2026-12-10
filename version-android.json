@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.4.7",
-  "version": "1.0.4.7",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.7/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.7/xixi-todo-android.apk",
-  "notes": "【修复】\n- 离线打开 App 时首帧空列表会把已排好的提醒全取消，导致闹钟丢失\n- 逾期任务的提醒时间每次重排都被推到未来 1 分钟，频繁编辑就永远不响\n- 改完待办立刻退出时，2 秒防抖还没推云端就被杀：补上退出前强制推送\n【优化】\n- 两端同步对齐：启动/保存配置后时间戳相等不再白传一遍，保存配置后按「谁新用谁」自动拉取\n- 设置页新增常驻同步状态栏（上次同步时间/正在上传/失败原因），不用再看一闪而过的 Toast\n- 从备份导入的数据会立即推到云端，不用等退出\n- 顶栏去掉「未完成 N」数量框，标题右边直接放主题和设置钮",
-  "published": "2026-12-10T20:20:00",
-  "versionCode": 51,
+  "tag": "v1.0.4.8",
+  "version": "1.0.4.8",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.8/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.4.8/xixi-todo-android.apk",
+  "notes": "【修复】\n- 两端同步最终对齐：设置页保存配置后若本地数据更新，现在会反推上云（之前只提示不推，云端还是旧数据）\n- 上传期间又改了数据时不再用旧时间戳覆盖新时间戳，避免下次同步误判\n【优化】\n- 桌面仓库里的手机版更新清单同步到当前版本，桌面用户不会再被引导下载旧 APK",
+  "published": "2026-12-10T20:40:00",
+  "versionCode": 52,
   "date": "2026-12-10"
 }

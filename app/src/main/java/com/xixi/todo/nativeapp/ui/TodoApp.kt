@@ -260,10 +260,18 @@ fun TodoApp(
                     // ★上传与写 meta 用同一个 now：对齐桌面 _do_push（push 成功才 write_meta(now)），
                     //  本地与云端时间戳一致，下次拉取才不会把新数据误判成旧的。
                     val now = System.currentTimeMillis()
+                    // ★2026-12-10 对齐桌面 _do_push：记下上传前的本地 meta。
+                    //   上传期间用户可能又改了数据（persist 写新 meta），若这时用旧的 now
+                    //   覆盖，时间戳会回退 → 下次同步把新数据误判成旧的。只有 meta 没变才写。
+                    val metaBefore = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
                     val r = withContext(Dispatchers.IO) { TodoSync.upload(ctx, latest, now) }
                     if (r.first) {
                         withContext(Dispatchers.IO) {
-                            TodoStore.writeMeta(ctx, now)
+                            if (TodoStore.readMeta(ctx) == metaBefore) {
+                                TodoStore.writeMeta(ctx, now)
+                            }
+                            // pushedAt 记本次推送时刻：即使期间有新改动，这次推送确实完成了，
+                            // 新改动会由下一次 persist 的 pushJob / 退出 flush 负责。
                             TodoStore.markPushed(ctx, now)
                         }
                     } else {
