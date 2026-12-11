@@ -241,7 +241,8 @@ fun SettingsDialog(
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
     onNotifyPermission: () -> Unit = {},
-    onThemeMode: (String) -> Unit = {}
+    onThemeMode: (String) -> Unit = {},
+    onBatteryWhitelist: () -> Unit = {}
 ) {
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
@@ -250,6 +251,9 @@ fun SettingsDialog(
     //   回调 onNotifyPermission 之前从没被任何按钮调用 —— 用户根本没有入口，这是核心 bug。
     var notifState by remember {
         mutableStateOf(ReminderScheduler.permissionStatus(ctx))
+    }
+    var batteryIgnored by remember {
+        mutableStateOf(ReminderScheduler.isIgnoringBatteryOptimizations(ctx))
     }
     var cfg by remember { mutableStateOf(TodoSync.load(ctx)) }
     var busy by remember { mutableStateOf(false) }
@@ -595,6 +599,22 @@ fun SettingsDialog(
                 Spacer(Modifier.height(6.dp))
                 Text("小米/vivo 等机型：系统设置里还要打开「悬浮通知 / 横幅提醒」，否则只在通知栏静默显示。",
                     color = InkMuted, fontSize = Type.TINY)
+            }
+            // ★2026-12-11 自启动/电池优化：国产 ROM 冻结进程会拦掉到点闹钟。
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (batteryIgnored) "已加入电池优化白名单，提醒不会被冻结"
+                else "未加入电池优化白名单：国产 ROM 可能冻结本 App，导致到点不提醒",
+                color = if (batteryIgnored) InkMuted else com.xixi.todo.nativeapp.ui.theme.DangerRed,
+                fontSize = Type.TINY
+            )
+            if (!batteryIgnored) {
+                Spacer(Modifier.height(8.dp))
+                GlassButton("设置自启动 / 不限制电池", onClick = {
+                    onBatteryWhitelist()
+                    // 返回后重读状态
+                    batteryIgnored = ReminderScheduler.isIgnoringBatteryOptimizations(ctx)
+                })
             }
             Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

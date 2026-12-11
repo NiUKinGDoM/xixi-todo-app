@@ -119,6 +119,33 @@ object ReminderScheduler {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     } catch (t: Throwable) { null }
 
+    /**
+     * ★2026-12-11 电池优化 / 自启动限制。
+     * 国产 ROM（小米/vivo/OPPO/华为）会把 App 加入省电策略后冻结进程，
+     * 闹钟虽由系统调度，但到点拉不起我们的广播接收器 → 不弹通知。
+     * 已加白名单返回 true；没加就提示用户去设置里关掉省电/允许自启动。
+     */
+    fun isIgnoringBatteryOptimizations(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            ?: return true
+        return pm.isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+
+    /** 跳到电池优化白名单设置页（国产 ROM 上会落到自启动/省电策略页）。 */
+    fun batteryOptimizationIntent(ctx: Context): Intent? = try {
+        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(android.net.Uri.parse("package:${ctx.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    } catch (t: Throwable) { null }
+
+    /** 兜底：应用详情页（用户可在里面找「自启动/省电策略」）。 */
+    fun appDetailsIntent(ctx: Context): Intent? = try {
+        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            .setData(android.net.Uri.parse("package:${ctx.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    } catch (t: Throwable) { null }
+
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -229,11 +256,15 @@ object ReminderScheduler {
             )
             val ms = fireAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             val set = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
-                } else {
-                    am.set(AlarmManager.RTC_WAKEUP, ms, pi)
-                }
+                // ★2026-12-11 用户报「提醒受自启动限制」。改用 setAlarmClock：
+                //   系统把它当真正的闹钟（状态栏有闹钟图标），比 setAndAllowWhileIdle
+                //   在国产 ROM 上更不容易被自启动/后台限制拦掉。showIntent 点闹钟图标打开 App。
+                val showIntent = PendingIntent.getActivity(
+                    ctx, (req + 500000),
+                    ctx.packageManager.getLaunchIntentForPackage(ctx.packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(ms, showIntent), pi)
                 true
             }.getOrElse {
                 android.util.Log.w("ReminderScheduler", "set alarm failed: ${it.message}")

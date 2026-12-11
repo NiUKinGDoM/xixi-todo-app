@@ -88,7 +88,8 @@ fun TodoApp(
     isDark: Boolean = LocalIsDark.current,
     onToggleTheme: () -> Unit = {},
     onNotifyPermission: () -> Unit = {},
-    onThemeMode: (String) -> Unit = {}
+    onThemeMode: (String) -> Unit = {},
+    onBatteryWhitelist: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val hapticView = LocalView.current
@@ -98,6 +99,9 @@ fun TodoApp(
     val contentBackdrop = rememberLayerBackdrop()
 
     val todos = remember { mutableStateListOf<Todo>() }
+    // ★2026-12-11 读写盘共用一把锁：refreshData（双击底栏）和 persist 都走它，
+    //   否则双击时正好赶上 persist 落盘，会读到半个文件/旧文件把内存刷回去。
+    val saveMutex = remember { Mutex() }
     // ★默认落在「未完成」页：打开就能看到要做的全部事项
     var filter by remember { mutableStateOf("pending") }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -145,9 +149,9 @@ fun TodoApp(
     fun refreshData() {
         scope.launch {
             val fresh = withContext(Dispatchers.IO) {
-                val loaded = TodoStore.load(ctx)
-                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
-                loaded
+                saveMutex.withLock { TodoStore.load(ctx) }.also { loaded ->
+                    com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
+                }
             }
             todos.clear(); todos.addAll(fresh)
         }
@@ -230,8 +234,7 @@ fun TodoApp(
         }
     }
 
-    // 串行写：快速连点以前会多个协程同时 rename 同一个 tmp 文件，丢改动
-    val saveMutex = remember { Mutex() }
+    // 串行写：快速连点以前会多个协程同时 rename 同一个 tmp 文件，丢改动（saveMutex 见上方声明）
     var pushJob by remember { mutableStateOf<Job?>(null) }
 
     fun persist() {
@@ -357,6 +360,54 @@ fun TodoApp(
         todos.clear(); todos.addAll(loaded)
         withContext(Dispatchers.IO) {
             com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
+        }
+    }
+
+    // ★2026-12-11 周期静默拉取（对齐桌面端 20 秒轮询；用户："电脑上完成待办，手机要重启才同步"）。
+    //   手机端原来只有启动时拉一次，桌面改了手机开着永远不知道。
+    //   每 15 秒看一眼云端，只在「云端比本地新」且「本地没有未推改动」时静默覆盖 ——
+    //   不反推（反推交给 persist 的 pushJob / 退出 flush），不弹 Toast 打扰。
+    //   有正在进行的 push（pushJob?.isActive）或有输入焦点时不打断。
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(15000)   // 让启动同步先跑完
+        while (true) {
+            kotlinx.coroutines.delay(15000)
+            try {
+                val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
+                if (!cfg.ready) continue
+                if (pushJob?.isActive == true) continue
+                // 正在添加/编辑时不覆盖内存：弹窗用自己的状态，覆盖后保存会找不到那条而静默丢改动
+                if (editing != null || showAdd) continue
+                val pull = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
+                val remote = pull.first ?: continue
+                if (remote.updatedAt <= 0L) continue
+                val localTs = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+                val pushedAt = withContext(Dispatchers.IO) { TodoStore.readPushedAt(ctx) }
+                // 云端没更新 → 跳过；本地有未推改动（updatedAt>pushedAt）→ 跳过，别覆盖用户刚改的
+                if (remote.updatedAt <= localTs) continue
+                if (localTs > pushedAt) continue
+                val parsed = withContext(Dispatchers.IO) { TodoStore.parse(remote.content) }
+                    ?: continue
+                val applied = withContext(Dispatchers.IO) {
+                    val backup = TodoStore.backupBeforeOverwrite(ctx)
+                    val saved = TodoStore.save(ctx, parsed)
+                    if (saved) {
+                        TodoStore.writeMeta(ctx, remote.updatedAt)
+                        TodoStore.markPushed(ctx, remote.updatedAt)
+                        com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, parsed)
+                    }
+                    Pair(saved, backup.isNotBlank())
+                }
+                if (applied.first) {
+                    withContext(Dispatchers.Main) {
+                        todos.clear(); todos.addAll(parsed)
+                    }
+                    android.util.Log.i("TodoApp", "轮询同步：已从云端更新 ${parsed.size} 条" +
+                        if (applied.second) "（已备份）" else "")
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w("TodoApp", "轮询同步失败（不影响使用）", t)
+            }
         }
     }
 
@@ -678,8 +729,17 @@ fun TodoApp(
                 }
             },
             onSynced = { list, updatedAt ->
+                // ★2026-12-11：手动下载会替换整份数据，先取消还在排队的 push，
+                //   否则 2 秒后它把下载前的旧快照推上云，把刚下载的新数据冲掉。
+                pushJob?.cancel()
+                pushJob = null
                 todos.clear(); todos.addAll(list)
-                scope.launch(Dispatchers.IO) { TodoStore.writeMeta(ctx, updatedAt) }
+                scope.launch(Dispatchers.IO) {
+                    TodoStore.writeMeta(ctx, updatedAt)
+                    // ★2026-12-11：手动下载后必须 markPushed，否则 updatedAt>pushedAt，
+                    //   退出 flush 会误判「有未推改动」反推旧数据，轮询也永久跳过。
+                    TodoStore.markPushed(ctx, updatedAt)
+                }
                 AppToast.show("已同步 ${list.size} 条")
             },
             onCheckUpdate = {
@@ -716,7 +776,8 @@ fun TodoApp(
                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
             onNotifyPermission = onNotifyPermission,
-            onThemeMode = onThemeMode
+            onThemeMode = onThemeMode,
+            onBatteryWhitelist = onBatteryWhitelist
         )
     }
     // ★Toast 必须在所有弹窗之后绘制（最上层）—— 原来挂在内容 Box 里，

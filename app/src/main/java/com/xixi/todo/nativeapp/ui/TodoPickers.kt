@@ -2,6 +2,9 @@ package com.xixi.todo.nativeapp.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +24,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +45,7 @@ import com.xixi.todo.nativeapp.ui.theme.Radii
 import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
 import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -178,9 +184,10 @@ fun TodoDateTimePicker(
                 }
                 Column(Modifier.weight(1f)) {
                     FieldLabel("分")
-                    dtStepper(minute, step = 5,
-                        onMinus = { minute = if (minute < 5) 55 else minute - 5 },
-                        onPlus = { minute = if (minute >= 55) 0 else minute + 5 })
+                    // ★2026-12-11 用户要求 1 分钟进制（原来 5 分钟一跳），长按连发微调
+                    dtStepper(minute,
+                        onMinus = { minute = if (minute == 0) 59 else minute - 1 },
+                        onPlus = { minute = if (minute == 59) 0 else minute + 1 })
                 }
             }
 
@@ -203,6 +210,38 @@ fun TodoDateTimePicker(
     }
 }
 
+/**
+ * ★2026-12-11 长按连发：按下立即走一步，按住不放 350ms 后开始连续走，越按越快。
+ * 时/分的加减和月份箭头都用它 —— 调时间不用一下一下点了。
+ * 震动只在按下那一下给，连发不震（否则嗡嗡响）。
+ */
+@Composable
+private fun Modifier.dtRepeatClick(onStep: () -> Unit): Modifier {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val scope = rememberCoroutineScope()
+    var repeatJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    return this.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            SafeTap.tap(view)
+            SafeTap.run { onStep() }          // 按下立即一步 = 单击效果
+            // ★连发放到 composable 的 scope 跑：awaitEachGesture 是 restricted scope，
+            //   里面不能 launch/withTimeout。这里在主协程等松手，松手就取消连发。
+            repeatJob = scope.launch {
+                var waitMs = 350L              // 首次连发延迟，避免误触
+                while (true) {   // 松手时 repeatJob?.cancel() 会抛 CancellationException 退出
+                    kotlinx.coroutines.delay(waitMs)
+                    SafeTap.run { onStep() }
+                    waitMs = maxOf(45L, (waitMs * 0.75).toLong())  // 逐渐加速到 45ms
+                }
+            }
+            waitForUpOrCancellation()         // 松手 → 结束本次手势
+            repeatJob?.cancel()
+            repeatJob = null
+        }
+    }
+}
+
 @Composable
 private fun dtStepArrow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -212,7 +251,7 @@ private fun dtStepArrow(
     Box(
         modifier = Modifier
             .glassStatic(corner = 8, flat = true, veil = 0.22f)
-            .safeClickable(onClick = onClick)
+            .dtRepeatClick(onStep = onClick)   // ★长按连翻月份
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -221,18 +260,18 @@ private fun dtStepArrow(
 }
 
 @Composable
-private fun dtStepper(value: Int, step: Int = 1, onMinus: () -> Unit, onPlus: () -> Unit) {
+private fun dtStepper(value: Int, onMinus: () -> Unit, onPlus: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().glassStatic(corner = Radii.INPUT, flat = true, veil = 0.22f),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.weight(1f).safeClickable(onClick = onMinus).padding(vertical = 8.dp),
+        Box(Modifier.weight(1f).dtRepeatClick(onStep = onMinus).padding(vertical = 8.dp),
             contentAlignment = Alignment.Center) {
             Text("−", fontSize = 16.sp, color = Ink)
         }
         Text(String.format(Locale.US, "%02d", value), fontSize = 16.sp,
             fontWeight = FontWeight.Bold, color = Ink)
-        Box(Modifier.weight(1f).safeClickable(onClick = onPlus).padding(vertical = 8.dp),
+        Box(Modifier.weight(1f).dtRepeatClick(onStep = onPlus).padding(vertical = 8.dp),
             contentAlignment = Alignment.Center) {
             Text("＋", fontSize = 15.sp, color = Ink)
         }

@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.4.9**（versionCode 53）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=53 → `1.0.4.9`）
+- 当前版本：**v1.0.4.10**（versionCode 54）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=54 → `1.0.4.10`）
 
 ## 下载与安装
 
@@ -111,6 +111,11 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.4.10
+- **新增**：设置页自启动/电池优化白名单入口（国产 ROM 不再冻结闹钟）；时间/日期加减键和月份箭头支持长按连调
+- **优化**：分钟 1 分钟进制（原 5 分钟）；闹钟改用 setAlarmClock（更难被 ROM 拦截）；手机端 15 秒周期静默同步（电脑改了手机不用重启）
+- **修复**：手动下载后退出反推旧数据；双击底栏刷新与保存并发时可能读到旧文件
 
 ### v1.0.4.9
 - **新增**：设置页「外观」分区 —— 主题三选一（跟随系统/浅色/深色）、震动反馈开关

@@ -65,6 +65,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * ★2026-12-11 自启动/电池优化白名单入口。
+     * 先尝试标准「忽略电池优化」弹窗；国产 ROM 通常接不住或跳到自己的省电页，
+     * 兜底跳应用详情，让用户手动开「允许自启动 / 不限制后台」。
+     */
+    fun requestBatteryWhitelist() {
+        val scheduler = com.xixi.todo.nativeapp.data.ReminderScheduler
+        if (scheduler.isIgnoringBatteryOptimizations(this)) {
+            android.widget.Toast.makeText(this, "已加入电池优化白名单，提醒不会被冻结", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = scheduler.batteryOptimizationIntent(this) ?: scheduler.appDetailsIntent(this)
+        try {
+            if (intent != null) startActivity(intent)
+        } catch (t: Throwable) {
+            val fallback = scheduler.appDetailsIntent(this)
+            if (fallback != null) {
+                try { startActivity(fallback) } catch (ignored: Throwable) {
+                    android.widget.Toast.makeText(this, "请到系统设置里给本 App 开启自启动", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun openNotificationSettings() {
         val intent = com.xixi.todo.nativeapp.data.ReminderScheduler.notificationSettingsIntent(this)
         if (intent != null) {
@@ -114,7 +138,8 @@ class MainActivity : ComponentActivity() {
                     onThemeMode = { mode ->
                         themeMode = mode
                         ThemePrefs.save(this@MainActivity, mode)
-                    }
+                    },
+                    onBatteryWhitelist = { this@MainActivity.requestBatteryWhitelist() }
                 )
             }
         }
