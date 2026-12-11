@@ -87,7 +87,8 @@ val FILTERS = listOf(
 fun TodoApp(
     isDark: Boolean = LocalIsDark.current,
     onToggleTheme: () -> Unit = {},
-    onNotifyPermission: () -> Unit = {}
+    onNotifyPermission: () -> Unit = {},
+    onThemeMode: (String) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val hapticView = LocalView.current
@@ -714,7 +715,8 @@ fun TodoApp(
             onImportBackup = {
                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
-            onNotifyPermission = onNotifyPermission
+            onNotifyPermission = onNotifyPermission,
+            onThemeMode = onThemeMode
         )
     }
     // ★Toast 必须在所有弹窗之后绘制（最上层）—— 原来挂在内容 Box 里，

@@ -37,6 +37,9 @@ import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.data.TodoStore
 import com.xixi.todo.nativeapp.data.TodoSync
+import com.xixi.todo.nativeapp.data.ReminderScheduler
+import com.xixi.todo.nativeapp.data.Prefs
+import com.xixi.todo.nativeapp.ui.theme.ThemePrefs
 import com.xixi.todo.nativeapp.ui.theme.Ink
 import com.xixi.todo.nativeapp.ui.theme.Type
 import com.xixi.todo.nativeapp.ui.theme.InkMuted
@@ -237,8 +240,17 @@ fun SettingsDialog(
     onChangelog: () -> Unit = {},
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
-    onNotifyPermission: () -> Unit = {}
+    onNotifyPermission: () -> Unit = {},
+    onThemeMode: (String) -> Unit = {}
 ) {
+    // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
+    var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
+    var hapticOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_HAPTIC, true)) }
+    // ★2026-12-11 通知权限状态：打开设置页读一次；点了「开启通知」回来再读一次。
+    //   回调 onNotifyPermission 之前从没被任何按钮调用 —— 用户根本没有入口，这是核心 bug。
+    var notifState by remember {
+        mutableStateOf(ReminderScheduler.permissionStatus(ctx))
+    }
     var cfg by remember { mutableStateOf(TodoSync.load(ctx)) }
     var busy by remember { mutableStateOf(false) }
     // ★2026-12-10 同步状态栏（对齐桌面版 syncStatusText）：手机端原来只有一闪而过的
@@ -526,6 +538,63 @@ fun SettingsDialog(
                     })
                 }
             }
+            }
+            Spacer(Modifier.height(20.dp))
+            // ★2026-12-11 外观：主题三档 + 震动开关。统一用玻璃分段/玻璃按钮，
+            //   跟云同步、数据分区同一套语言（左侧色条分区标题 + 凹槽分段 + 全宽按钮）。
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(3.dp).height(14.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
+                Spacer(Modifier.width(8.dp))
+                Text("外观", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("主题", color = InkSecondary, fontSize = Type.TINY)
+            Spacer(Modifier.height(4.dp))
+            GlassSegmented(
+                options = listOf("跟随系统", "浅色", "深色"),
+                selectedIndex = listOf("system", "light", "dark").indexOf(themeMode)
+                    .coerceAtLeast(0),
+                onSelect = { idx ->
+                    val mode = listOf("system", "light", "dark")[idx]
+                    themeMode = mode
+                    onThemeMode(mode)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            GlassButton(
+                if (hapticOn) "震动反馈：开" else "震动反馈：关",
+                onClick = {
+                    hapticOn = !hapticOn
+                    Prefs.setBool(ctx, Prefs.KEY_HAPTIC, hapticOn)
+                    AppToast.show(if (hapticOn) "震动已开启" else "震动已关闭")
+                }
+            )
+            Spacer(Modifier.height(20.dp))
+            // ★2026-12-11 提醒权限入口（原来回调传进来了却没按钮调用，用户根本打不开）
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(3.dp).height(14.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
+                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
+                Spacer(Modifier.width(8.dp))
+                Text("提醒", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(notifState.second,
+                color = if (notifState.first) InkMuted else com.xixi.todo.nativeapp.ui.theme.DangerRed,
+                fontSize = Type.TINY)
+            Spacer(Modifier.height(8.dp))
+            GlassButton(if (notifState.first) "通知设置" else "开启通知权限（到点弹横幅）", onClick = {
+                onNotifyPermission()
+                // 用户从系统设置返回后重读状态（弹窗还在前台，这里主动刷一次）
+                notifState = ReminderScheduler.permissionStatus(ctx)
+            })
+            if (!notifState.first && ReminderScheduler.isKnownChineseRom()) {
+                Spacer(Modifier.height(6.dp))
+                Text("小米/vivo 等机型：系统设置里还要打开「悬浮通知 / 横幅提醒」，否则只在通知栏静默显示。",
+                    color = InkMuted, fontSize = Type.TINY)
             }
             Spacer(Modifier.height(20.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

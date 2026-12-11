@@ -1,6 +1,7 @@
 package com.xixi.todo.nativeapp
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,11 +30,55 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 设置页「开启通知权限」入口：用户首次拒绝后从这里恢复 */
+    /**
+     * 设置页「开启通知权限」入口。
+     * ★2026-12-11：原来只弹系统权限框 —— 用户拒绝过一次后 Android 不再弹，
+     *   这个按钮就彻底失效（用户以为没这个权限）。现在分两种：
+     *   · 首次/还能弹 → 弹系统权限框
+     *   · 已拒绝或跳转系统设置页（小米/vivo 还要在那开横幅/悬浮通知）
+     */
     fun requestNotifPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !com.xixi.todo.nativeapp.data.ReminderScheduler.hasPermission(this)
-        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val scheduler = com.xixi.todo.nativeapp.data.ReminderScheduler
+        if (scheduler.areEnabled(this)) {
+            android.widget.Toast.makeText(this, "通知已开启，到点会弹顶部横幅", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 渠道被关（系统级开关还开着）→ 只能去设置页手动开
+        if (scheduler.hasPermission(this) && !scheduler.channelEnabled(this)) {
+            openNotificationSettings()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val asked = getSharedPreferences("xixi_todo_prefs", MODE_PRIVATE)
+                .getBoolean("notif_permission_asked", false)
+            val canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            if (!asked || canAskAgain) {
+                getSharedPreferences("xixi_todo_prefs", MODE_PRIVATE)
+                    .edit().putBoolean("notif_permission_asked", true).apply()
+                notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                // 用户选过「拒绝且不再询问」→ 系统框弹不出来，只能去设置页
+                openNotificationSettings()
+            }
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    private fun openNotificationSettings() {
+        val intent = com.xixi.todo.nativeapp.data.ReminderScheduler.notificationSettingsIntent(this)
+        if (intent != null) {
+            try { startActivity(intent); return } catch (ignored: Throwable) {}
+        }
+        // 兜底：跳应用详情
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = android.net.Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (t: Throwable) {
+            android.widget.Toast.makeText(this, "打不开系统设置，请手动到设置里允许通知", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,10 +109,22 @@ class MainActivity : ComponentActivity() {
                         themeMode = next
                         ThemePrefs.save(this@MainActivity, next)
                     },
-                    onNotifyPermission = { this@MainActivity.requestNotifPermission() }
+                    onNotifyPermission = { this@MainActivity.requestNotifPermission() },
+                    // ★2026-12-11 设置页三档主题：跟随系统 / 浅色 / 深色
+                    onThemeMode = { mode ->
+                        themeMode = mode
+                        ThemePrefs.save(this@MainActivity, mode)
+                    }
                 )
             }
         }
+    }
+
+    /** 回到前台时重读主题偏好：跟随系统模式下，用户从系统设置改了深浅能立刻生效。 */
+    override fun onResume() {
+        super.onResume()
+        val saved = ThemePrefs.load(this)
+        if (saved != themeMode) themeMode = saved
     }
 
     /**

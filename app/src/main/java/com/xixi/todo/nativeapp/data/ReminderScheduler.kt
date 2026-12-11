@@ -2,6 +2,7 @@ package com.xixi.todo.nativeapp.data
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -41,15 +42,82 @@ object ReminderScheduler {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
 
+    /**
+     * ★2026-12-11 顶部悬浮横幅（heads-up）关键：渠道必须 IMPORTANCE_HIGH + 有声音/震动。
+     *   小米/vivo/MIUI/OriginOS 会按渠道重要性决定通知是"悬浮横幅"还是"悄无声息进通知栏"：
+     *   IMPORTANCE_HIGH + 声音 → 横幅滑下来；IMPORTANCE_DEFAULT/LOW → 只进通知栏不弹。
+     *   老渠道如果已经建成 DEFAULT（旧版本建的），这里一并升级，否则用户更新后还是不弹。
+     */
     fun ensureChannel(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val old = nm.getNotificationChannel(CHANNEL_ID)
+        if (old != null && old.importance == NotificationManager.IMPORTANCE_HIGH) return
         val ch = NotificationChannel(
             CHANNEL_ID, "待办提醒", NotificationManager.IMPORTANCE_HIGH
-        ).apply { description = "到点提醒和逾期提醒" }
+        ).apply {
+            description = "到点提醒和逾期提醒（顶部悬浮横幅）"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 300, 200, 300)
+            enableLights(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            // 用系统默认通知铃声（不自带音频资源，避免引用不存在的 raw 文件导致无声）
+            setSound(
+                android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+        }
         nm.createNotificationChannel(ch)
     }
+
+    /**
+     * 通知渠道是否被用户手动关掉/降级（小米/vivo 上用户常在通知管理里单独关）。
+     * 关了的话，即便 POST_NOTIFICATIONS  granted，横幅也永远不会弹。
+     */
+    fun channelEnabled(ctx: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return true
+        val ch = nm.getNotificationChannel(CHANNEL_ID) ?: return true // 还没建，下次 ensure 会建
+        return ch.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /**
+     * 厂商 ROM 的"后台弹窗"/"悬浮通知"权限检测。这些不是 Android 标准权限，
+     * 没有公开 API 能读，只能返回"可能需要手动开"的提示，让设置页引导用户去系统设置。
+     * 小米：通知管理 → 悬浮通知；vivo：通知管理 → 横幅提醒。
+     */
+    fun isKnownChineseRom(): Boolean {
+        val m = android.os.Build.MANUFACTURER.lowercase(java.util.Locale.ROOT)
+        return m.contains("xiaomi") || m.contains("redmi") || m.contains("oppo") ||
+            m.contains("vivo") || m.contains("huawei") || m.contains("honor") ||
+            m.contains("oneplus") || m.contains("realme") || m.contains("samsung")
+    }
+
+    /**
+     * 综合权限状态：系统开关 + 通知渠道 + 通知总开关。
+     * 返回 (是否已开, 状态说明)。设置页据此显示，用户一眼知道为什么没横幅。
+     */
+    fun permissionStatus(ctx: Context): Pair<Boolean, String> {
+        if (!areEnabled(ctx)) return false to "系统通知未开启"
+        if (!channelEnabled(ctx)) return false to "待办提醒渠道被关闭"
+        return true to if (isKnownChineseRom())
+            "已开启（国产 ROM 若仍不弹横幅，请检查系统的「悬浮通知/横幅提醒」开关）"
+        else "已开启，到点会弹顶部横幅"
+    }
+
+    fun areEnabled(ctx: Context): Boolean =
+        androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() &&
+            hasPermission(ctx)
+
+    /** 跳转到本 App 的系统通知设置页（各 ROM 都支持这个标准 action）。 */
+    fun notificationSettingsIntent(ctx: Context): Intent? = try {
+        Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    } catch (t: Throwable) { null }
 
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -235,13 +303,25 @@ class ReminderReceiver : BroadcastReceiver() {
                 time.isNotBlank() -> "$time $title"
                 else -> "今天到期：$title"
             }
+            // ★2026-12-11 顶部悬浮横幅（heads-up）关键标记：
+            //   · CATEGORY_REMINDER：系统/厂商 ROM 识别为提醒，才给横幅待遇
+            //   · PRIORITY_HIGH + 渠道 IMPORTANCE_HIGH：横幅从顶部滑下来
+            //   · DEFAULT_SOUND|VIBRATE：有声有震动才不会被判静默、降级成不弹
+            //   · VISIBILITY_PUBLIC：锁屏也显示
+            //   · setTimeoutAfter：横幅 60 秒后自动收，不常驻通知栏
+            //   · 用自己的 launcher 图标当 smallIcon（系统 ic_dialog_info 在部分 ROM 被当低优先级）
             val n = NotificationCompat.Builder(ctx, ReminderScheduler.CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(com.xixi.todo.nativeapp.R.mipmap.ic_launcher)
                 .setContentIntent(pi)
-                .setContentTitle("待办提醒")
+                .setContentTitle(if (overdue) "待办已逾期" else "待办提醒")
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setCategory(Notification.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setTimeoutAfter(60_000L)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .build()
             val sent = runCatching {
