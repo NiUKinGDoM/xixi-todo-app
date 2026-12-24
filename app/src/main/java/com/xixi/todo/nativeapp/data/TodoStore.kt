@@ -35,7 +35,9 @@ data class Todo(
     val order: Int? = null,
     val doneAt: Long? = null,
     val doneCount: Int = 0,
-    val lastDoneAt: Long? = null
+    val lastDoneAt: Long? = null,
+    /** 卡片视图分类名；空串表示归入默认「收集箱」。两端 todos.json 共用此字段。 */
+    val category: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -52,6 +54,7 @@ data class Todo(
         if (doneAt != null) put("doneAt", doneAt)
         if (doneCount > 0) put("doneCount", doneCount)
         if (lastDoneAt != null) put("lastDoneAt", lastDoneAt)
+        if (category.isNotBlank()) put("category", category)
     }
 
     companion object {
@@ -77,12 +80,15 @@ data class Todo(
                 order = if (o.has("order")) o.optInt("order") else null,
                 doneAt = if (o.has("doneAt") && !o.isNull("doneAt")) o.optLong("doneAt") else null,
                 doneCount = o.optInt("doneCount", 0).coerceAtLeast(0),
-                lastDoneAt = if (o.has("lastDoneAt") && !o.isNull("lastDoneAt")) o.optLong("lastDoneAt") else null
+                lastDoneAt = if (o.has("lastDoneAt") && !o.isNull("lastDoneAt")) o.optLong("lastDoneAt") else null,
+                category = o.optString("category", "").trim().take(24)
             )
         }
 
         val PRIORITIES = listOf("high", "medium", "low")
         val REPEATS = listOf("none", "daily", "weekday", "weekly", "monthly", "yearly")
+        /** 卡片视图内置分类（顺序与配色见 CardView.kt）；空 category 归入第一项「收集箱」。 */
+        val CATEGORIES = listOf("收集箱", "自媒体", "工作", "看书", "电影", "购物", "生活", "学习")
 
         /**
          * 只接受严格的 yyyy-MM-dd（10 位、两段补零）——与桌面版 DATE_RE 完全一致。

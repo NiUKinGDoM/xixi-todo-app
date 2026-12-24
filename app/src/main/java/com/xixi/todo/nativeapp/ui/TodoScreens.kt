@@ -68,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xixi.todo.nativeapp.data.Todo
@@ -228,7 +229,8 @@ fun MainContent(
  *   直接 drawBehind 画一层填充 + 一条边。视觉几乎一样，但零离屏层、零 composed。
  *   LazyColumn 滚动时每行都要重组，这里省下的成本乘以可见行数。
  */
-private fun Modifier.flatCard(veil: Float, dark: Boolean): Modifier = this.drawBehind {
+/** 原 App 平面卡片材质（列表行与卡片视图分组卡共用） */
+fun Modifier.flatCard(veil: Float, dark: Boolean): Modifier = this.drawBehind {
     val cr = androidx.compose.ui.geometry.CornerRadius(Radii.SUB.dp.toPx(), Radii.SUB.dp.toPx())
     drawRoundRect(
         color = if (dark) Color(0xFF1E293B).copy(alpha = veil.coerceAtMost(0.92f))
@@ -241,9 +243,12 @@ private fun Modifier.flatCard(veil: Float, dark: Boolean): Modifier = this.drawB
     )
 }
 
-/** ★列表行回调容器：@Stable 让 Compose 能跳过参数未变化的行（原来 7 个内联 lambda 每次重组都新建）。 */
+/**
+ * ★列表行回调容器：@Stable 让 Compose 能跳过参数未变化的行（原来 7 个内联 lambda 每次重组都新建）。
+ * 卡片视图与原列表共用同一套行回调。
+ */
 @Stable
-private class RowCallbacks(
+class RowCallbacks(
     val toggle: (Todo) -> Unit,
     val pin: (Todo) -> Unit,
     val edit: (Todo) -> Unit,
@@ -255,7 +260,7 @@ private class RowCallbacks(
 
 /** 列表行里的轻量图标按钮：无 interactionSource、无 spring 动画，只保留点击。 */
 @Composable
-private fun FlatIconButton(
+fun FlatIconButton(
     label: String, onClick: () -> Unit, tint: Color,
     modifier: Modifier = Modifier, content: @Composable () -> Unit
 ) {
@@ -270,13 +275,17 @@ private fun FlatIconButton(
 }
 
 @Composable
-private fun TodoRow(
+fun TodoRow(
     todo: Todo,
     today: String,
     tomorrow: String,
     cb: RowCallbacks,
     multiSelect: Boolean = false,
-    selected: Boolean = false
+    selected: Boolean = false,
+    /** false=透出外层分组卡玻璃面（卡片视图用），行内容与原列表完全一致 */
+    flat: Boolean = true,
+    /** true=两列窄卡专用：隐藏右侧三钮，避免标题被挤没（编辑/删除走详情弹窗） */
+    compact: Boolean = false
 ) {
     // 日期可能是脏数据，parse 前先校验，否则 "2026-1-5" 也能比；格式不对就当不逾期
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
@@ -305,12 +314,15 @@ private fun TodoRow(
     Row(
         // ★每条待办加高加厚实：纵向内边距 8→15dp、卡片间距 8→10dp；
         //   文字放大一档、标题与元信息之间留呼吸，不再挤成扁扁一条。
-        Modifier.fillMaxWidth().flatCard(
+        Modifier.fillMaxWidth()
+            .then(if (flat || (multiSelect && selected)) Modifier.flatCard(
                 veil = if (multiSelect && selected) 0.75f else 0.55f,
                 dark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current)
+            else Modifier)
             .then(if (multiSelect && selected) Modifier.border(
                 1.dp, AccentIndigo, RoundedCornerShape(Radii.SUB)) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 15.dp),
+            .padding(horizontal = if (compact) 8.dp else 12.dp,
+                vertical = if (flat) 15.dp else if (compact) 8.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 多选模式：勾选框变成选择框（选中=靛紫实心勾）
@@ -320,7 +332,7 @@ private fun TodoRow(
         } else {
             Checkbox(checked = todo.done, onCheckedChange = { cb.toggle(todo) }, modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
         // ★非多选：点看详情、长按进多选；多选模式：点整行切换选择
         Column(
             Modifier.weight(1f).safeCombinedClickable(
@@ -330,20 +342,22 @@ private fun TodoRow(
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // 优先级彩色标签（高红/中橙/低绿，对齐桌面）
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(prioColor.copy(alpha = 0.15f))
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                ) {
-                    Text(prioText, color = prioColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                // 优先级彩色标签（高红/中橙/低绿，对齐桌面）；窄卡隐藏，给标题留空间
+                if (!compact) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(prioColor.copy(alpha = 0.15f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(prioText, color = prioColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
-                Spacer(Modifier.width(6.dp))
                 Text(
                     todo.title,
                     color = if (todo.done) InkMuted else Ink,
-                    fontSize = 16.sp,
+                    fontSize = if (compact) 14.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     textDecoration = if (todo.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
@@ -354,11 +368,13 @@ private fun TodoRow(
                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(5.dp))
-                Text(meta, color = if (overdue) DangerRed else InkMuted, fontSize = 12.sp)
+                Text(meta, color = if (overdue) DangerRed else InkMuted, fontSize = 12.sp,
+                    maxLines = if (compact) 1 else Int.MAX_VALUE,
+                    overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip)
             }
         }
-        // 三个操作统一方形玻璃按钮（带震动 + 按压回弹）；多选时隐藏，避免误触
-        if (!multiSelect) Row(verticalAlignment = Alignment.CenterVertically) {
+        // 三个操作统一方形玻璃按钮（带震动 + 按压回弹）；多选与窄卡隐藏，窄卡编辑/删除走详情弹窗
+        if (!multiSelect && !compact) Row(verticalAlignment = Alignment.CenterVertically) {
             FlatIconButton("置顶", { cb.pin(todo) }, tint = if (todo.pinned) AccentIndigo else InkMuted) {
                 TodoIcon(TodoIcon.PIN, null, tint = if (todo.pinned) AccentIndigo else InkMuted,
                     modifier = Modifier.size(20.dp))
@@ -377,12 +393,12 @@ private fun TodoRow(
     }
 }
 
-private fun isValidDate(s: String): Boolean = try {
+fun isValidDate(s: String): Boolean = try {
     if (s.length != 10) false else {
         java.time.LocalDate.parse(s); true
     }
 } catch (t: Throwable) { false }
 
-private fun plusDaysSafe(s: String, n: Int): String = try {
+fun plusDaysSafe(s: String, n: Int): String = try {
     java.time.LocalDate.parse(s).plusDays(n.toLong()).toString()
 } catch (t: Throwable) { "" }

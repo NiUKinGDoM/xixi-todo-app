@@ -3,14 +3,14 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.4.10**（versionCode 54）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=54 → `1.0.4.10`）
+- 当前版本：**v1.0.5.0**（versionCode 55）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=55 → `1.0.5.0`）
 
 ## 下载与安装
 
 从 [Releases](https://github.com/NiUKinGDoM/xixi-todo-app/releases/latest) 下载 `xixi-todo-android.apk`：
 
-- 需 Android 8.0（API 26）+，包名 `com.xixi.todo.nativeapp`
+- 需 Android 7.0（API 24）+，包名 `com.xixi.todo.nativeapp`
 - 首次安装系统会问「安装未知应用」权限，允许后才能装
 - 升级直接覆盖安装，待办数据不丢；覆盖前 App 会自己备份一份
 - **不要**先卸载旧版再装新版——签名不一致会装不上（新版有签名指纹校验保护）
@@ -66,11 +66,16 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 
 需要 **Android SDK 37.2**（`compileSdk=37` + `compileSdkMinor=2`）+ **JDK 21** +
 **Gradle 9.6.0** + **AGP 9.5.3**（AGP 9 起 Kotlin 内置，不再单独 apply `kotlin-android`）：
-Gradle 发行版与 JDK 放在 `C:/Users/NIU-XC/Desktop/buddy/2026-08-07-13-58-04/`，
-构建前先 `export JAVA_HOME=<jdk-21.0.12 目录>`，否则 Gradle 找不到 java。
+本机（2026-12-18 换机后）工具链放在 `D:/AndroidDev/`：
+
+- JDK 21.0.12：`D:/AndroidDev/jdk-21.0.12+8`
+- Gradle 9.6.0：`D:/AndroidDev/gradle-9.6.0`
+- Android SDK：`D:/AndroidDev/sdk`（`local.properties` 已指向这里，含 platform 37.2 + build-tools 37.0.0）
+
+构建前先 `export JAVA_HOME='D:\AndroidDev\jdk-21.0.12+8'`，否则 Gradle 找不到 java。
 
 ```bash
-gradle assembleDebug
+"/d/AndroidDev/gradle-9.6.0/bin/gradle.bat" assembleDebug
 ```
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`。
@@ -82,7 +87,7 @@ Debug 包用固定 debug 签名，签名指纹锚在
 ## 测试
 
 ```bash
-python tools/check_liquid.py   # Liquid 玻璃静态检查（42 项）
+python tools/check_liquid.py   # Liquid 玻璃静态检查（47 项）
 python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
@@ -111,6 +116,16 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.0
+- **新增**：设置新增「卡片视图」开关，开启后切换卡片式首页（星标 / 计划 / 已完成），底栏同步换成三段菜单，顶栏/底栏/极光背景/平面玻璃与原界面完全一致
+- **新增**：设置新增「分类功能」开关，待办可归入 8 类，新增 category 字段与桌面端双向同步，WebDAV 互通不丢字段
+- **新增**：计划页支持周 / 月 / 年 / 全部四种卡片视图；星标页两列分类瀑布流按估算高度贪心分列，空分类压成矮卡
+- **新增**：卡片视图完整交互（勾选/星标/详情/编辑/删除/长按多选/批量操作/左右滑切页/二次返回退出）；设置页重设计为分组卡片 + 拨动开关 + 状态徽章
+- **优化**：卡片视图三页全部改用 LazyColumn 按需组合（与原界面同机制），切页/滚动不再全量组合；分类分组与排序缓存
+- **优化**：分类瀑布流每卡限量预览 + 点卡头下钻；周视图一张周卡 7 行、月视图分类色小圆点、年视图 12 月紧凑卡可直达月历
+- **优化**：极光在滚动/弹窗时冻结，顶栏模糊与底栏折射带宽收窄，底栏切页胶囊直接到位；分类新建/编辑弹窗瘦身（单行横滑胶囊）
+- **修复**：年视图只显示一列、设置开关无响应/无滑动、星标与工作等分类图标透明描边不可见、分类卡正常截止日期不显示、周视图「还有 N 项」不可点、月历缺跨月格、预填日期无法清空、底栏彩虹花屏条纹、多选与返回键冲突/跨页残留、二次返回状态未重置
 
 ### v1.0.4.10
 - **新增**：设置页自启动/电池优化白名单入口（国产 ROM 不再冻结闹钟）；时间/日期加减键和月份箭头支持长按连调

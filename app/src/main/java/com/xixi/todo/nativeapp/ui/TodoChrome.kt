@@ -128,7 +128,7 @@ fun MultiSelectBar(
     Box(modifier = modifier.fillMaxWidth().height(total)) {
         if (com.xixi.todo.nativeapp.ui.liquid.LiquidGlass.gpuEffectsUsable && bd != null) {
             val effects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = {
-                try { blur(radius = 22.dp.toPx()) } catch (t: Throwable) {}
+                try { blur(radius = 10.dp.toPx()) } catch (t: Throwable) {}
             }
             Box(Modifier.fillMaxSize()
                 .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
@@ -185,12 +185,13 @@ fun TopBar(title: String, isDark: Boolean, onToggleTheme: () -> Unit,
     val solidFraction = (solidPart.value / total.value).coerceIn(0f, 0.98f)
     val bgTop = if (dark) Color(0xFF0B1120) else Color(0xFFF7F8FD)
 
-    // 22dp 高斯模糊：把滚到玻璃底下的内容"化掉"。真机驱动创建 RenderEffect 偶尔抛，兜住。
+    // 14dp 高斯模糊：把滚到玻璃底下的内容"化掉"（22dp 在滚动时每帧全屏重算过慢，
+    //   14dp 视觉上仍足够化开文字，GPU 成本明显下降）。驱动异常兜住。
     // ★低版本 / 软件渲染（gpuEffectsUsable=false）自动跳过这层，只留羽化膜，绝不崩。
     val blurEffects: BackdropEffectScope.() -> Unit = remember {
         {
             try {
-                blur(radius = 22.dp.toPx())
+                blur(radius = 10.dp.toPx())
             } catch (t: Throwable) { /* 没有模糊就只剩膜色，视觉降级不崩 */ }
         }
     }
@@ -408,12 +409,13 @@ fun BottomBar(
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** ★卡片视图复用同一套 Liquid 底栏，只换菜单项；默认保持原四段筛选不变 */
+    keys: List<String> = listOf("all", "pending", "overdue", "done"),
+    labels: List<String> = listOf("全部", "未完成", "已逾期", "完成"),
+    icons: List<TodoIcon> = listOf(TodoIcon.ALL, TodoIcon.PENDING, TodoIcon.OVERDUE, TodoIcon.DONE)
 ) {
-    // 4 格纯筛选：设置不塞进底栏（点格子弹窗很别扭），移到顶栏做成胶囊
-    val keys = listOf("all", "pending", "overdue", "done")
-    val labels = listOf("全部", "未完成", "已逾期", "完成")
-    val icons = listOf(TodoIcon.ALL, TodoIcon.PENDING, TodoIcon.OVERDUE, TodoIcon.DONE)
+    // 设置不塞进底栏（点格子弹窗很别扭），移到顶栏做成胶囊
     val lastIndex = keys.lastIndex
     val idx = keys.indexOf(selected).coerceAtLeast(0)
     val bd = LocalContentBackdrop.current
@@ -458,8 +460,12 @@ fun BottomBar(
     var smoothedVel by remember { mutableFloatStateOf(0f) }
     val velTracker = remember { VelocityTracker() }
 
+    // ★2026-12-25 切页卡顿根因：点击切 tab 时胶囊用 420 刚度的弹簧游动 ~350ms，
+    //   而胶囊每帧都要对 combinedBackdrop(page+bar+tabs) 重新做 AGSL 折射采样
+    //   —— 三层合成 + 全屏页面采样在每帧重算，正是「切页卡一下」的主体。
+    //   改为点击切页直接 snap 到位（只重算 1 帧）；拖拽松手仍保留跟手弹性。
     LaunchedEffect(idx) {
-        if (!dragging) indicator.animateTo(idx.toFloat(), spring(0.62f, 420f))
+        if (!dragging) indicator.snapTo(idx.toFloat())
     }
 
     Box(modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -474,7 +480,8 @@ fun BottomBar(
                 .size(52.dp)
                 // ★添加钮也用 Liquid 真折射玻璃（跟底栏同款），不再是自绘 pill
                 .liquidGlassSurface(
-                    backdrop = bd, corner = 26, refract = 12f, depth = true,
+                    backdrop = bd, corner = 26, refract = 8f, depth = true,
+                    chromatic = false,
                     frost = if (dark) 0.08f else 0.06f,
                     veilAlpha = if (dark) 0.30f else 0.24f,
                     tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFDCE6FF),
@@ -513,7 +520,9 @@ fun BottomBar(
             Box(Modifier.fillMaxSize()
                 .graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
-                    backdrop = bd, corner = 26, refract = 22f, depth = true,
+                    backdrop = bd, corner = 26, refract = 10f, depth = true,
+                    // ★2026-12-25 真机截图：滚动大量文字时底栏出现彩虹条纹（色散），关掉色散
+                    chromatic = false,
                     // ★2026-12-07 用户要求去掉底栏磨砂：frost=0 让效果链完全跳过 blur，
                     //   底栏只剩真折射 + vibrancy 增艳，背后画面不再被糊成雾。
                     //   frost<=0 时 LiquidGlass 不调 blur（胶囊早已是 0f）。
@@ -527,9 +536,8 @@ fun BottomBar(
                     topHighlight = false, showShadow = false, edgeWidth = 0f,
                     innerRim = false,   // ★去白边：跳过内壁那两道自绘描边
                     exported = barBd,
-                    // ★vibrancy：按用户要求开启，提升玻璃背后画面的色彩饱和度。
-                    //   实测同场景开/关底栏像素差约 0.4/255，主观差异很小，但效果本身有效。
-                    vibrancy = true
+                    // ★2026-12-25 真机截图：文字滚动时底栏出现彩虹条纹，关掉 vibrancy 增艳（视觉差异极小）
+                    vibrancy = false
                 ))
 
             // ★2026-12-08 双击底栏回弹（徒步小记同款）：短按/双击也让胶囊鼓起再弹回。
@@ -537,11 +545,12 @@ fun BottomBar(
             //   所以用户「没压扁」。照徒步小记在 Row 上用最底层 awaitPointerEvent(Initial)
             //   独立检测"手指在不在"，不消费事件，跟 detectDragGestures / clickable 不打架。
             var pointerDown by remember { mutableStateOf(false) }
-            // 按压进度：连续值，胶囊据此平滑鼓起。spring 0.38/620 低于临界阻尼，
-            // 松手冲过头再收 —— 那一哆嗦就是回弹手感（连点两下每下都有）。
+            // 按压进度：连续值，胶囊据此平滑鼓起。
+            // ★2026-12-25：原来 0.38/620 过软，按下+抬起合计 ~500ms 每帧重采样三层 backdrop，
+            //   换成 0.72/1250（约 130ms 到位、保留轻微回弹），切页手感明显变轻快。
             val pressProgress by animateFloatAsState(
                 targetValue = if (dragging || pointerDown) 1f else 0f,
-                animationSpec = spring(0.38f, 620f), label = "pillPress")
+                animationSpec = spring(0.72f, 1250f), label = "pillPress")
 
             // ② 图标文字（可见的那一份）—— 必须先画，胶囊（④）画在它上面
             //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
@@ -672,7 +681,7 @@ fun BottomBar(
                     //     「这东西在玻璃里面、被放大了」。带宽收到 14dp 只留边缘一圈弯折。
                     // ★色散必须关：11sp 的字被 3dp 色散镶一圈彩边，像压坏的印刷品。
                     // ★位移 ≤ 11dp：再大就把底栏下沿那条高光拽进胶囊（底部亮带 + 彩虹碎点）。
-                    refract = 14f,
+                    refract = 10f,
                     refractAmount = 3.5f,
                     chromatic = false,
                     depth = false,

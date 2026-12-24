@@ -6,11 +6,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.foundation.layout.padding
@@ -27,7 +32,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +56,10 @@ import com.xixi.todo.nativeapp.ui.theme.Ink
 import com.xixi.todo.nativeapp.ui.theme.Type
 import com.xixi.todo.nativeapp.ui.theme.InkMuted
 import com.xixi.todo.nativeapp.ui.theme.InkSecondary
+import com.xixi.todo.nativeapp.ui.theme.AccentIndigo
+import com.xixi.todo.nativeapp.ui.theme.Palette
+import com.xixi.todo.nativeapp.ui.theme.Radii
+import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -66,14 +82,20 @@ private fun dialogScope(onDismiss: () -> Unit, content: @Composable () -> Unit) 
 @Composable
 fun AddDialog(
     onDismiss: () -> Unit,
-    onAdd: (String, String, String, String, String, String) -> Unit
+    onAdd: (String, String, String, String, String, String, String) -> Unit,
+    categoryOn: Boolean = false,
+    initialCategory: String = "",
+    initialDue: String = ""
 ) {
     var text by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
-    var due by remember { mutableStateOf("") }
+    var due by remember { mutableStateOf(initialDue) }
     var time by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("none") }
     var note by remember { mutableStateOf("") }
+    var category by remember {
+        mutableStateOf(if (initialCategory.isNotBlank()) initialCategory else Todo.CATEGORIES[0])
+    }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
 
@@ -96,12 +118,18 @@ fun AddDialog(
             Spacer(Modifier.height(10.dp))
             FieldLabel("内容")
             GlassTextField(value = text, onValueChange = { text = it }, placeholder = "要做什么",
-                singleLine = false, minLines = 3, maxLines = 3,
-                modifier = Modifier.height(74.dp))
+                singleLine = false, minLines = 2, maxLines = 3,
+                modifier = Modifier.height(62.dp))
 
             Spacer(Modifier.height(14.dp))
             FieldLabel("优先级")
             segButtons(PRIORITY_LABELS, PRIORITIES.indexOf(priority)) { priority = PRIORITIES[it] }
+
+            if (categoryOn) {
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("分类")
+                CategoryChips(category) { category = it }
+            }
 
             Spacer(Modifier.height(14.dp))
             FieldLabel("截止日期 · 提醒时间")
@@ -119,8 +147,8 @@ fun AddDialog(
             Spacer(Modifier.height(14.dp))
             FieldLabel("备注")
             GlassTextField(value = note, onValueChange = { note = it }, placeholder = "补充说明（可不填）",
-                singleLine = false, minLines = 2, maxLines = 2,
-                modifier = Modifier.height(52.dp))
+                singleLine = false, minLines = 1, maxLines = 2,
+                modifier = Modifier.height(44.dp))
 
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth()) {
@@ -138,7 +166,8 @@ fun AddDialog(
                             q.due.ifBlank { due.trim() },
                             q.time.ifBlank { time.trim() },
                             if (q.repeat.isNotBlank()) q.repeat else repeat,
-                            note.trim()
+                            note.trim(),
+                            if (categoryOn) category else ""
                         )
                     })
                 }
@@ -152,7 +181,8 @@ fun EditDialog(
     todo: Todo,
     onDismiss: () -> Unit,
     onSave: (Todo) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    categoryOn: Boolean = false
 ) {
     var text by remember { mutableStateOf(todo.title) }
     var priority by remember { mutableStateOf(todo.priority) }
@@ -161,6 +191,9 @@ fun EditDialog(
     var repeat by remember { mutableStateOf(todo.repeat) }
     var note by remember { mutableStateOf(todo.note) }
     var pinned by remember { mutableStateOf(todo.pinned) }
+    var category by remember {
+        mutableStateOf(Todo.CATEGORIES.firstOrNull { it == todo.category } ?: Todo.CATEGORIES[0])
+    }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
 
@@ -190,6 +223,12 @@ fun EditDialog(
             FieldLabel("优先级")
             segButtons(PRIORITY_LABELS, PRIORITIES.indexOf(priority)) { priority = PRIORITIES[it] }
 
+            if (categoryOn) {
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("分类")
+                CategoryChips(category) { category = it }
+            }
+
             Spacer(Modifier.height(14.dp))
             FieldLabel("截止日期 · 提醒时间")
             // 一个入口打开同一个选择器：日期和时间一次选完，不再拆成两个重复字段
@@ -206,8 +245,8 @@ fun EditDialog(
             Spacer(Modifier.height(14.dp))
             FieldLabel("备注")
             GlassTextField(value = note, onValueChange = { note = it }, placeholder = "补充说明（可不填）",
-                singleLine = false, minLines = 2, maxLines = 2,
-                modifier = Modifier.height(52.dp))
+                singleLine = false, minLines = 1, maxLines = 2,
+                modifier = Modifier.height(44.dp))
 
             Spacer(Modifier.height(12.dp))
             GlassButton(if (pinned) "已置顶 · 点击取消" else "置顶这条", onClick = { pinned = !pinned }, primary = pinned)
@@ -220,12 +259,148 @@ fun EditDialog(
                         if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
                         onSave(todo.copy(
                             title = text.trim(), priority = priority, due = due.trim(),
-                            time = time.trim(), repeat = repeat, note = note.trim(), pinned = pinned
+                            time = time.trim(), repeat = repeat, note = note.trim(), pinned = pinned,
+                            category = if (categoryOn) category else todo.category
                         ))
                     })
                 }
             }
         }
+    }
+}
+
+/* ── 设置页统一组件（分组卡片 + 开关行 + 操作行 + 状态胶囊） ── */
+
+@Composable
+private fun SettingSection(
+    label: String,
+    icon: TodoIcon,
+    trailing: String = "",
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val tint = AccentIndigo
+    val dark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.SUB.dp))
+            .flatCard(veil = 0.55f, dark = dark)
+    ) {
+        // ★标题区用淡靛蓝底 + 底部分隔线，与内容区明确分层
+        Row(
+            Modifier.fillMaxWidth()
+                .background(tint.copy(alpha = if (dark) 0.14f else 0.07f))
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(28.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                    .background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center
+            ) { TodoIcon(icon, null, tint = tint, modifier = Modifier.size(17.dp)) }
+            Spacer(Modifier.width(9.dp))
+            Text(label, color = Ink, fontSize = Type.LABEL, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            if (trailing.isNotBlank()) Text(trailing, color = InkMuted, fontSize = Type.TINY, maxLines = 1)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp)
+            .background(InkMuted.copy(alpha = 0.14f)))
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun SettingSwitch(
+    title: String,
+    subtitle: String = "",
+    checked: Boolean,
+    icon: TodoIcon? = null,
+    onToggle: () -> Unit
+) {
+    // ★2026-12-25 修复「点了没效果 / 滑块不滑动」：
+    //   原来用 Modifier.offset { IntOffset } 在 measure 阶段读动画值，Popup 窗口里
+    //   未可靠触发重新布局 ⇒ 滑块看着不动；改成 graphicsLayer 的 translationX
+    //   在合成层读动画值，每帧只改矩阵不重组，滑过去平滑且可靠。
+    val thumb by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(0.72f, 700f), label = "settingSwitch"
+    )
+    Row(
+        Modifier.fillMaxWidth()
+            .safeClickable(onClickLabel = title, onClick = onToggle)
+            .semantics(mergeDescendants = true) {
+                role = androidx.compose.ui.semantics.Role.Switch
+                stateDescription = if (checked) "已开启" else "已关闭"
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Box(
+                Modifier.size(26.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                    .background(AccentIndigo.copy(alpha = 0.10f)), contentAlignment = Alignment.Center
+            ) { TodoIcon(icon, null, tint = AccentIndigo, modifier = Modifier.size(15.dp)) }
+            Spacer(Modifier.width(9.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = Type.BODY, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = InkMuted, fontSize = Type.TINY)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        // 滑块本身也接点击，避免点右侧圆钮时事件被吞
+        Box(
+            Modifier.size(44.dp, 26.dp).clip(CircleShape)
+                .background(if (checked) AccentIndigo else InkMuted.copy(alpha = 0.30f))
+                .safeClickable(onClickLabel = title, onClick = onToggle)
+                .padding(3.dp)
+        ) {
+            Box(
+                Modifier.size(20.dp).clip(CircleShape).background(Color.White)
+                    .graphicsLayer { translationX = 18.dp.toPx() * thumb }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingAction(
+    title: String,
+    subtitle: String = "",
+    icon: TodoIcon? = null,
+    badge: String = "",
+    badgeTint: Color = InkMuted,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .safeClickable(onClickLabel = title, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Box(
+                Modifier.size(26.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                    .background(badgeTint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center
+            ) { TodoIcon(icon, null, tint = badgeTint, modifier = Modifier.size(15.dp)) }
+            Spacer(Modifier.width(9.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Ink, fontSize = Type.BODY, fontWeight = FontWeight.Medium)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = InkMuted, fontSize = Type.TINY)
+            }
+        }
+        if (badge.isNotBlank()) {
+            Box(
+                Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.PILL.dp))
+                    .background(badgeTint.copy(alpha = 0.14f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) { Text(badge, color = badgeTint, fontSize = Type.TINY, fontWeight = FontWeight.Medium) }
+            Spacer(Modifier.width(6.dp))
+        }
+        Text("›", color = InkMuted, fontSize = Type.H3)
     }
 }
 
@@ -242,11 +417,16 @@ fun SettingsDialog(
     onImportBackup: () -> Unit = {},
     onNotifyPermission: () -> Unit = {},
     onThemeMode: (String) -> Unit = {},
-    onBatteryWhitelist: () -> Unit = {}
+    onBatteryWhitelist: () -> Unit = {},
+    onCardView: (Boolean) -> Unit = {},
+    onCategoryOn: (Boolean) -> Unit = {}
 ) {
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
     var hapticOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_HAPTIC, true)) }
+    // 视图设置：卡片视图 + 分类功能（两个独立开关）
+    var cardViewOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CARD_VIEW, false)) }
+    var categoryOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CATEGORY_ON, true)) }
     // ★2026-12-11 通知权限状态：打开设置页读一次；点了「开启通知」回来再读一次。
     //   回调 onNotifyPermission 之前从没被任何按钮调用 —— 用户根本没有入口，这是核心 bug。
     var notifState by remember {
@@ -290,52 +470,31 @@ fun SettingsDialog(
                 .verticalScroll(rememberScrollState())
         ) {
             DialogTitle("设置")
-            Spacer(Modifier.height(4.dp))
-            Text("同步、数据与应用信息都在这里", color = InkMuted, fontSize = Type.TINY)
-            Spacer(Modifier.height(14.dp))
-
-            // 分区标题：左侧小色条 + 文字，替代原来光秃秃一行 Text
-            Row(
-                Modifier.fillMaxWidth().safeClickable { syncExpanded = !syncExpanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("云同步", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
-                Text("坚果云 WebDAV", color = InkMuted, fontSize = Type.TINY)
-                Spacer(Modifier.weight(1f))
-                // ★展开按钮做成带底色的胶囊 + 箭头，一眼能看出可点（原来纯灰字太隐蔽）
+            Spacer(Modifier.height(10.dp))
+            // ★分组卡片式设置：云同步 / 外观 / 视图 / 提醒 / 数据 / 关于
+            SettingSection("云同步", TodoIcon.ALL, trailing = syncStatus) {
                 Row(
-                    Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
-                        .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo.copy(
-                            alpha = if (com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current) 0.24f else 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth()
+                        .safeClickable(onClickLabel = "展开云同步配置", onClick = { syncExpanded = !syncExpanded })
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (syncExpanded) "收起" else "展开",
-                        color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
-                        fontSize = Type.TINY, fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (syncExpanded) "^" else "v",
-                        color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
-                        fontSize = Type.TINY, fontWeight = FontWeight.Bold
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("坚果云 WebDAV", color = Ink, fontSize = Type.BODY, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(if (syncFailed) "同步异常，点右侧展开排查"
+                             else if (cfg.configured) "改动自动上传 · 点右侧展开配置"
+                             else "未配置 · 点右侧展开填写",
+                            color = if (syncFailed) com.xixi.todo.nativeapp.ui.theme.DangerRed else InkMuted,
+                            fontSize = Type.TINY)
+                    }
+                    Box(
+                        Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.BUTTON.dp))
+                            .background(AccentIndigo.copy(alpha = 0.12f))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) { Text(if (syncExpanded) "收起" else "配置",
+                        color = AccentIndigo, fontSize = Type.TINY, fontWeight = FontWeight.Bold) }
                 }
-            }
-            // ★同步状态常驻：打开设置页就能看到上次同步时间，不用靠一闪而过的 Toast
-            if (syncStatus.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(syncStatus,
-                    color = if (syncFailed) com.xixi.todo.nativeapp.ui.theme.DangerRed else InkMuted,
-                    fontSize = Type.TINY)
-            }
             if (syncExpanded) {
             Spacer(Modifier.height(10.dp))
             Text("服务器地址", color = InkSecondary, fontSize = Type.TINY)
@@ -543,114 +702,89 @@ fun SettingsDialog(
                 }
             }
             }
-            Spacer(Modifier.height(20.dp))
-            // ★2026-12-11 外观：主题三档 + 震动开关。统一用玻璃分段/玻璃按钮，
-            //   跟云同步、数据分区同一套语言（左侧色条分区标题 + 凹槽分段 + 全宽按钮）。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("外观", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(8.dp))
-            Text("主题", color = InkSecondary, fontSize = Type.TINY)
-            Spacer(Modifier.height(4.dp))
-            GlassSegmented(
-                options = listOf("跟随系统", "浅色", "深色"),
-                selectedIndex = listOf("system", "light", "dark").indexOf(themeMode)
-                    .coerceAtLeast(0),
-                onSelect = { idx ->
-                    val mode = listOf("system", "light", "dark")[idx]
-                    themeMode = mode
-                    onThemeMode(mode)
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-            GlassButton(
-                if (hapticOn) "震动反馈：开" else "震动反馈：关",
-                onClick = {
+            } // SettingSection 云同步
+            Spacer(Modifier.height(6.dp))
+            SettingSection("外观", TodoIcon.SUN) {
+                Text("主题", color = InkSecondary, fontSize = Type.TINY,
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp))
+                Spacer(Modifier.height(4.dp))
+                GlassSegmented(
+                    options = listOf("跟随系统", "浅色", "深色"),
+                    selectedIndex = listOf("system", "light", "dark").indexOf(themeMode)
+                        .coerceAtLeast(0),
+                    onSelect = { idx ->
+                        val mode = listOf("system", "light", "dark")[idx]
+                        themeMode = mode
+                        onThemeMode(mode)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                )
+                SettingSwitch("震动反馈", "点击与长按的轻震提示", hapticOn, TodoIcon.CHECK) {
                     hapticOn = !hapticOn
                     Prefs.setBool(ctx, Prefs.KEY_HAPTIC, hapticOn)
                     AppToast.show(if (hapticOn) "震动已开启" else "震动已关闭")
                 }
-            )
-            Spacer(Modifier.height(20.dp))
-            // ★2026-12-11 提醒权限入口（原来回调传进来了却没按钮调用，用户根本打不开）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("提醒", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(notifState.second,
-                color = if (notifState.first) InkMuted else com.xixi.todo.nativeapp.ui.theme.DangerRed,
-                fontSize = Type.TINY)
-            Spacer(Modifier.height(8.dp))
-            GlassButton(if (notifState.first) "通知设置" else "开启通知权限（到点弹横幅）", onClick = {
-                onNotifyPermission()
-                // 用户从系统设置返回后重读状态（弹窗还在前台，这里主动刷一次）
-                notifState = ReminderScheduler.permissionStatus(ctx)
-            })
-            if (!notifState.first && ReminderScheduler.isKnownChineseRom()) {
-                Spacer(Modifier.height(6.dp))
-                Text("小米/vivo 等机型：系统设置里还要打开「悬浮通知 / 横幅提醒」，否则只在通知栏静默显示。",
-                    color = InkMuted, fontSize = Type.TINY)
+
+            SettingSection("视图", TodoIcon.ALL) {
+                SettingSwitch("卡片视图", "开启后切换为卡片式首页与日历视图",
+                    cardViewOn, TodoIcon.TODAY) {
+                    cardViewOn = !cardViewOn
+                    Prefs.setBool(ctx, Prefs.KEY_CARD_VIEW, cardViewOn)
+                    onCardView(cardViewOn)
+                    AppToast.show(if (cardViewOn) "已切换卡片视图" else "已恢复原界面")
+                }
+                SettingSwitch("分类功能", "待办可归入分类，双端同步不丢字段",
+                    categoryOn, TodoIcon.PIN) {
+                    categoryOn = !categoryOn
+                    Prefs.setBool(ctx, Prefs.KEY_CATEGORY_ON, categoryOn)
+                    onCategoryOn(categoryOn)
+                    AppToast.show(if (categoryOn) "分类已开启" else "分类已关闭")
+                }
             }
-            // ★2026-12-11 自启动/电池优化：国产 ROM 冻结进程会拦掉到点闹钟。
-            Spacer(Modifier.height(10.dp))
-            Text(
-                if (batteryIgnored) "已加入电池优化白名单，提醒不会被冻结"
-                else "未加入电池优化白名单：国产 ROM 可能冻结本 App，导致到点不提醒",
-                color = if (batteryIgnored) InkMuted else com.xixi.todo.nativeapp.ui.theme.DangerRed,
-                fontSize = Type.TINY
-            )
-            if (!batteryIgnored) {
-                Spacer(Modifier.height(8.dp))
-                GlassButton("设置自启动 / 不限制电池", onClick = {
+
+            SettingSection("提醒", TodoIcon.OVERDUE) {
+                SettingAction(
+                    "通知权限",
+                    if (notifState.first) notifState.second else "到点弹横幅通知，避免漏提醒",
+                    TodoIcon.OVERDUE,
+                    badge = if (notifState.first) "已开启" else "需设置",
+                    badgeTint = if (notifState.first) Palette.success else com.xixi.todo.nativeapp.ui.theme.DangerRed
+                ) {
+                    onNotifyPermission()
+                    notifState = ReminderScheduler.permissionStatus(ctx)
+                }
+                if (!notifState.first && ReminderScheduler.isKnownChineseRom()) {
+                    Text("小米/vivo 等机型还需打开「悬浮通知 / 横幅提醒」",
+                        color = InkMuted, fontSize = Type.TINY,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp))
+                }
+                SettingAction(
+                    "自启动 / 电池优化",
+                    if (batteryIgnored) "已加入白名单，提醒不会被冻结"
+                    else "未加入白名单，国产 ROM 可能冻结到点提醒",
+                    TodoIcon.SETTINGS,
+                    badge = if (batteryIgnored) "已设置" else "待处理",
+                    badgeTint = if (batteryIgnored) Palette.success else com.xixi.todo.nativeapp.ui.theme.DangerRed
+                ) {
                     onBatteryWhitelist()
-                    // 返回后重读状态
                     batteryIgnored = ReminderScheduler.isIgnoringBatteryOptimizations(ctx)
-                })
+                }
             }
-            Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("数据", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
+
+            SettingSection("数据", TodoIcon.DONE) {
+                SettingAction("导出备份", "保存全部待办为 JSON 文件", TodoIcon.ALL, onClick = onExportBackup)
+                SettingAction("导入恢复", "从备份文件恢复（覆盖前自动备份）", TodoIcon.EDIT, onClick = onImportBackup)
+                SettingAction("清除已完成", "移除所有已完成的待办", TodoIcon.DELETE,
+                    badgeTint = com.xixi.todo.nativeapp.ui.theme.DangerRed, onClick = onClearDone)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { GlassButton("导出备份", onClick = onExportBackup) }
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f)) { GlassButton("导入恢复", onClick = onImportBackup) }
-            }
-            Spacer(Modifier.height(8.dp))
-            GlassButton("清除已完成", onClick = onClearDone)
-            Spacer(Modifier.height(20.dp))
-            // ★关于 + 检查更新/更新日志挪到最下面（用户 2026-12-03 要求）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(3.dp).height(14.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(2.dp))
-                    .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo))
-                Spacer(Modifier.width(8.dp))
-                Text("关于", color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
-                Text("v" + com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME,
-                    color = InkMuted, fontSize = Type.TINY)
+
+            SettingSection("关于", TodoIcon.SETTINGS,
+                trailing = "v" + com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME) {
+                SettingAction("检测更新", "检查是否有新版本", TodoIcon.OVERDUE, onClick = onCheckUpdate)
+                SettingAction("更新日志", "查看各版本改动", TodoIcon.ALL, onClick = onChangelog)
             }
             Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { GlassButton("检测更新", onClick = onCheckUpdate) }
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f)) { GlassButton("更新日志", onClick = onChangelog) }
-            }
-            Spacer(Modifier.height(16.dp))
             GlassButton("完成", primary = true, onClick = onDismiss)
             Spacer(Modifier.height(12.dp))
         }
@@ -701,6 +835,48 @@ private fun segButtons(labels: List<String>, selected: Int, onSelect: (Int) -> U
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 分类单行横滑胶囊（替代原 3 行 segButtons，弹窗高度直降 ~86dp）。
+ * 色点与卡片视图 CATEGORY_STYLES 同序，选中态用原 App 靛蓝玻璃。
+ */
+@Composable
+private fun CategoryChips(selected: String, onSelect: (String) -> Unit) {
+    val colors = listOf(
+        Palette.blue, Palette.orange, Palette.purple, Palette.teal,
+        Palette.successLight, Palette.warnDeep, Palette.info, Palette.violet
+    )
+    val isDark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current
+    Row(
+        Modifier.fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .background(if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFEFF2F9))
+            .border(1.dp,
+                if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE3E9F4),
+                androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Todo.CATEGORIES.forEachIndexed { i, label ->
+            val on = label == selected
+            Box(
+                Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
+                    .then(if (on) Modifier.glassStatic(corner = 9, veil = 0f, flat = true) else Modifier)
+                    .safeClickable { onSelect(label) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(colors[i]))
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, color = if (on) AccentIndigo else InkSecondary,
+                        fontSize = Type.TINY,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
@@ -864,7 +1040,12 @@ fun UpdateDialog(
  * 点列表卡片任意非操作区打开。
  */
 @Composable
-fun TodoDetailDialog(todo: Todo, onClose: () -> Unit) {
+fun TodoDetailDialog(
+    todo: Todo,
+    onClose: () -> Unit,
+    onEdit: ((Todo) -> Unit)? = null,
+    onDelete: ((Todo) -> Unit)? = null
+) {
     val repeatText = when (todo.repeat) {
         "daily" -> "每天"; "weekday" -> "工作日"; "weekly" -> "每周"
         "monthly" -> "每月"; "yearly" -> "每年"; else -> "不重复"
@@ -901,6 +1082,18 @@ fun TodoDetailDialog(todo: Todo, onClose: () -> Unit) {
                 if (i != rows.lastIndex) Spacer(Modifier.height(6.dp))
             }
             Spacer(Modifier.height(18.dp))
+            // ★窄卡片隐藏行内三钮，编辑/删除入口补在详情弹窗里
+            if (onEdit != null || onDelete != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    onEdit?.let { cb ->
+                        Box(Modifier.weight(1f)) { GlassButton("编辑", onClick = { cb(todo) }) }
+                    }
+                    onDelete?.let { cb ->
+                        Box(Modifier.weight(1f)) { GlassButton("删除", onClick = { cb(todo) }) }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             GlassButton("关闭", primary = true, onClick = onClose)
         }
     }

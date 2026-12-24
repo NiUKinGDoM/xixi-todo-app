@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
+import com.xixi.todo.nativeapp.data.Prefs
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.data.TodoStore
 import com.xixi.todo.nativeapp.data.TodoSync
@@ -141,6 +142,21 @@ fun TodoApp(
     var appTitle by remember {
         mutableStateOf(titlePrefs.getString("app_title", "xixiの待办") ?: "xixiの待办")
     }
+    // ★2026-12-24 卡片视图：设置中独立开关，关闭时完整保留原 Liquid 界面与四段底栏
+    var cardViewOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CARD_VIEW, false)) }
+    var cardTab by remember { mutableStateOf("star") }
+    val cardLazyState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // ★滚动期间或弹窗打开时冻结极光动画：避免 contentBackdrop 每帧重录导致
+    //   顶栏模糊/底栏折射重算，设置页等弹窗内滚动也不再被背景动画拖累。
+    val scrolling by remember {
+        androidx.compose.runtime.derivedStateOf {
+            listState.isScrollInProgress || cardLazyState.isScrollInProgress ||
+                OverlayOpen.count.intValue > 0
+        }
+    }
+    var categoryOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CATEGORY_ON, true)) }
+    var pendingAddCategory by remember { mutableStateOf("") }
+    var pendingAddDue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     // ★切筛选页/双击底栏都回顶层：原来 LazyColumn 保留上一页滚动偏移，
@@ -153,7 +169,10 @@ fun TodoApp(
                     com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, loaded)
                 }
             }
+            val freshIds = fresh.map { it.id }.toSet()
             todos.clear(); todos.addAll(fresh)
+            // 清掉已不存在的选中项，避免多选计数出现幽灵 id
+            selectedIds = selectedIds.intersect(freshIds)
         }
     }
 
@@ -283,6 +302,28 @@ fun TodoApp(
                     }
                 }
             }
+        }
+    }
+
+    /** 勾选完成 / 重复任务滚到下一次（卡片视图与原界面共用） */
+    fun toggleDone(todo: Todo) {
+        val i = todos.indexOfFirst { it.id == todo.id }
+        if (i >= 0) {
+            todos[i] = if (todos[i].done) todos[i].copy(done = false, doneAt = null)
+            else advanceRepeat(todos[i])
+            persist()
+        }
+    }
+
+    /** 切换星标/置顶（卡片视图与原界面共用） */
+    fun togglePin(todo: Todo) {
+        val i = todos.indexOfFirst { it.id == todo.id }
+        if (i >= 0) {
+            val old = todos[i]
+            val newPin = !old.pinned
+            todos[i] = old.copy(pinned = newPin)
+            persist()
+            AppToast.show(if (newPin) "已置顶：${old.title.take(14)}" else "已取消置顶")
         }
     }
 
@@ -443,12 +484,26 @@ fun TodoApp(
         listState.scrollToItem(0)
     }
 
-    // ★二次退出：有弹窗时交给弹窗自己的 BackHandler 关闭；无弹窗时第一次提示、第二次退出
-    androidx.activity.compose.BackHandler(enabled = OverlayOpen.count.intValue == 0) {
+    // ★弹窗开关 / 视图切换 / 多选变化时，重置「再按一次退出」待命状态，
+    //  避免「按一次返回 → 开个设置 → 关掉 → 再按一次直接退出」的误杀
+    LaunchedEffect(OverlayOpen.count.intValue, cardViewOn, multiSelect) {
+        exitArmed = false
+    }
+    // ★多级返回优先级：弹窗 > 多选 > 二次退出
+    //   1) 有弹窗时由 GlassOverlay 自己的 BackHandler 关闭
+    //   2) 多选模式返回 = 退出多选
+    androidx.activity.compose.BackHandler(enabled = OverlayOpen.count.intValue == 0 && multiSelect) {
+        multiSelect = false
+        selectedIds = emptySet()
+    }
+    //   3) 二次返回退出 App：第一次提示「再按一次退出」，2 秒内第二次真正退出
+    val backHapticView = androidx.compose.ui.platform.LocalView.current
+    androidx.activity.compose.BackHandler(enabled = OverlayOpen.count.intValue == 0 && !multiSelect) {
         if (exitArmed) {
             (ctx as? android.app.Activity)?.finish()
         } else {
             exitArmed = true
+            SafeTap.tap(backHapticView)
             AppToast.show("再按一次退出")
             scope.launch {
                 kotlinx.coroutines.delay(2000)
@@ -470,11 +525,58 @@ fun TodoApp(
         }
     }
 
+    // ★卡片视图回调稳定化：用 rememberUpdatedState + remember 固定引用，
+    //  避免 TodoApp 每次重组都重建整棵卡片树（切页/切周月年卡顿的重组根因）
+    val cardToggleRef = rememberUpdatedState({ t: Todo -> toggleDone(t) })
+    val cardPinRef = rememberUpdatedState({ t: Todo -> togglePin(t) })
+    val cardEditRef = rememberUpdatedState({ t: Todo -> editing = t })
+    val cardDeleteRef = rememberUpdatedState({ t: Todo -> confirmDelete = t })
+    val cardDetailRef = rememberUpdatedState({ t: Todo -> detailTodo = t })
+    val cardToggleSelectRef = rememberUpdatedState({ id: String ->
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    })
+    val cardEnterMultiRef = rememberUpdatedState({ id: String ->
+        multiSelect = true
+        selectedIds = setOf(id)
+    })
+    val cardCallbacks = remember {
+        RowCallbacks(
+            toggle = { cardToggleRef.value(it) },
+            pin = { cardPinRef.value(it) },
+            edit = { cardEditRef.value(it) },
+            delete = { cardDeleteRef.value(it) },
+            detail = { cardDetailRef.value(it) },
+            toggleSelect = { cardToggleSelectRef.value(it) },
+            enterMulti = { cardEnterMultiRef.value(it) }
+        )
+    }
+    val cardExitMultiRef = rememberUpdatedState({
+        multiSelect = false
+        if (selectedIds.isNotEmpty()) selectedIds = emptySet()
+    })
+    val cardExitMulti = remember { { cardExitMultiRef.value() } }
+    val cardAddRef = rememberUpdatedState({ cat: String?, due: String? ->
+        pendingAddCategory = cat.orEmpty()
+        pendingAddDue = due.orEmpty()
+        showAdd = true
+    })
+    val cardAdd = remember { { c: String?, d: String? -> cardAddRef.value(c, d) } }
+    val cardSelectTabRef = rememberUpdatedState({ key: String ->
+        cardTab = key
+        multiSelect = false
+        if (selectedIds.isNotEmpty()) selectedIds = emptySet()
+        if (cardLazyState.firstVisibleItemIndex > 0 || cardLazyState.firstVisibleItemScrollOffset > 0)
+            scope.launch { cardLazyState.scrollToItem(0) }
+    })
+    val cardSelectTab = remember { { k: String -> cardSelectTabRef.value(k) } }
+
     CompositionLocalProvider(
         LocalLiquidBackdrop provides bgBackdrop,
         LocalContentBackdrop provides contentBackdrop
     ) {
         Surface(color = if (isDark) Color(0xFF0B1220) else Color(0xFFF7F9FC)) {
+            // ★★卡片视图与原界面共用同一个 LiquidBackdropHost + 背景 + 浮层架构：
+            //   只换内容层布局与底栏菜单项，顶栏/底栏/悬浮钮/玻璃材质全部原样复用。
             Box(modifier = Modifier.fillMaxSize()) {
                 // 弹窗打开时整层轻微模糊。
                 // ★性能：原来用 animateFloatAsState 并在组合期读 bgBlur 决定要不要 blur，
@@ -507,8 +609,22 @@ fun TodoApp(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawTodoBackground(isDark, spots = false)
                         }
-                        AuroraLayer(modifier = Modifier.fillMaxSize())
+                        AuroraLayer(modifier = Modifier.fillMaxSize(), paused = scrolling)
 
+                        if (cardViewOn) {
+                            CardViewContent(
+                                todos = todos,
+                                categoryOn = categoryOn,
+                                tab = cardTab,
+                                cb = cardCallbacks,
+                                scrollState = cardLazyState,
+                                multiSelect = multiSelect,
+                                selectedIds = selectedIds,
+                                onExitMulti = cardExitMulti,
+                                onAdd = cardAdd,
+                                onSelectTab = cardSelectTab
+                            )
+                        } else {
                         MainContent(
                             listState = listState,
                             // ★左右滑动切页：与底栏四段顺序一致
@@ -562,18 +678,21 @@ fun TodoApp(
                                 selectedIds = setOf(id)
                             }
                         )
+                        }
                     }
                 }
 
                 // ★浮层：顶栏、底栏都是采样源的兄弟节点，画在它之后
+                //  卡片视图也支持长按进入多选，顶栏/底栏完全复用同一套
                 if (multiSelect) {
                     MultiSelectBar(
                         selectedCount = selectedIds.size,
                         isDark = isDark,
                         onExit = { multiSelect = false; selectedIds = emptySet() },
                         onSelectAll = {
-                            selectedIds = if (selectedIds.size == visible.size) emptySet()
-                                          else visible.map { it.id }.toSet()
+                            val scopeList = if (cardViewOn) todos else visible
+                            selectedIds = if (selectedIds.size == scopeList.size) emptySet()
+                                          else scopeList.map { it.id }.toSet()
                         },
                         onDone = {
                             // ★与单条勾选一致：重复任务要滚到下个周期，不能永久标完成
@@ -613,9 +732,20 @@ fun TodoApp(
                     )
                 }
                 BottomBar(
-                    selected = filter,
+                    selected = if (cardViewOn) cardTab else filter,
                     onSelect = { key ->
-                        if (key == filter) {
+                        if (cardViewOn) {
+                            if (key == cardTab) {
+                                refreshData()
+                                scope.launch { cardLazyState.animateScrollToItem(0) }
+                                AppToast.show("已回到顶部")
+                            } else {
+                                cardTab = key
+                                multiSelect = false; selectedIds = emptySet()
+                                if (cardLazyState.firstVisibleItemIndex > 0 || cardLazyState.firstVisibleItemScrollOffset > 0)
+            scope.launch { cardLazyState.scrollToItem(0) }
+                            }
+                        } else if (key == filter) {
                             // 双击当前页：回顶 + 重读数据
                             refreshData()
                             scope.launch { listState.animateScrollToItem(0) }
@@ -624,8 +754,14 @@ fun TodoApp(
                             filter = key   // 回顶由 LaunchedEffect(filter) 在新列表组合后执行
                         }
                     },
-                    onAdd = { showAdd = true },
+                    onAdd = { pendingAddCategory = ""; pendingAddDue = ""; showAdd = true },
                     onSettings = { showSettings = true },
+                    keys = if (cardViewOn) listOf("star", "plan", "done")
+                           else listOf("all", "pending", "overdue", "done"),
+                    labels = if (cardViewOn) listOf("星标", "计划", "已完成")
+                             else listOf("全部", "未完成", "已逾期", "完成"),
+                    icons = if (cardViewOn) listOf(TodoIcon.PIN, TodoIcon.TODAY, TodoIcon.DONE)
+                            else listOf(TodoIcon.ALL, TodoIcon.PENDING, TodoIcon.OVERDUE, TodoIcon.DONE),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -637,7 +773,12 @@ fun TodoApp(
     }
     // 待办详情（只读）
     detailTodo?.let { todo ->
-        TodoDetailDialog(todo, onClose = { detailTodo = null })
+        TodoDetailDialog(
+            todo,
+            onClose = { detailTodo = null },
+            onEdit = { editing = it; detailTodo = null },
+            onDelete = { confirmDelete = it; detailTodo = null }
+        )
     }
     // 更新提示
     showUpdate?.let { u ->
@@ -670,16 +811,23 @@ fun TodoApp(
     if (showAdd) {
         AddDialog(
             onDismiss = { showAdd = false },
-            onAdd = { title, priority, due, time, repeat, note ->
+            categoryOn = categoryOn,
+            initialCategory = pendingAddCategory,
+            initialDue = pendingAddDue,
+            onAdd = { title, priority, due, time, repeat, note, category ->
                 todos.add(
                     0, Todo(
                         id = "t" + System.currentTimeMillis().toString(36) + (Math.random() * 1e6).toInt().toString(),
-                        title = title, priority = priority, due = due, time = time,
-                        repeat = repeat, note = note
+                        title = title, priority = priority,
+                        due = due, time = time,
+                        repeat = repeat, note = note,
+                        category = if (categoryOn) category else ""
                     )
                 )
                 persist()
                 showAdd = false
+                pendingAddCategory = ""
+                pendingAddDue = ""
                 AppToast.show("已添加")
             }
         )
@@ -688,6 +836,7 @@ fun TodoApp(
         EditDialog(
             todo = todo,
             onDismiss = { editing = null },
+            categoryOn = categoryOn,
             onSave = { changed ->
                 val i = todos.indexOfFirst { it.id == changed.id }
                 if (i >= 0) todos[i] = changed
@@ -777,7 +926,14 @@ fun TodoApp(
             },
             onNotifyPermission = onNotifyPermission,
             onThemeMode = onThemeMode,
-            onBatteryWhitelist = onBatteryWhitelist
+            onBatteryWhitelist = onBatteryWhitelist,
+            onCardView = {
+                cardViewOn = it
+                cardTab = "star"
+                multiSelect = false; selectedIds = emptySet()
+                scope.launch { cardLazyState.scrollToItem(0) }
+            },
+            onCategoryOn = { categoryOn = it }
         )
     }
     // ★Toast 必须在所有弹窗之后绘制（最上层）—— 原来挂在内容 Box 里，
@@ -790,14 +946,18 @@ private fun filterTodos(list: List<Todo>, filter: String): List<Todo> {
     val out = when (filter) {
         "today" -> list.filter { !it.done && it.due == today }
         "pending" -> list.filter { !it.done }
-        "overdue" -> list.filter { !it.done && it.due.isNotBlank() && it.due < today }
+        "overdue" -> list.filter { !it.done && isValidDate(it.due) && it.due < today }
         "done" -> list.filter { it.done }
         else -> list
     }
-    // ★排序与桌面 app.js sortTodos 完全一致：
-    //   置顶 → 未完成 → 手动order → 优先级三档 → 有due在前 → createdAt 降序
+    return sortTodos(out)
+}
+
+/** ★排序与桌面 app.js sortTodos 完全一致，卡片视图与原列表共用：
+ *   置顶 → 未完成 → 手动order → 优先级三档 → 有due在前 → 日期升序 → createdAt 降序 */
+fun sortTodos(list: List<Todo>): List<Todo> {
     val prioOrder = mapOf("high" to 0, "medium" to 1, "low" to 2)
-    return out.sortedWith(
+    return list.sortedWith(
         compareBy<Todo> { it.pinned.not() }          // 置顶在前
             .thenBy { it.done }                       // 未完成在前
             .thenBy { it.order ?: Int.MAX_VALUE }     // 手动拖拽顺序（无 order 排最后）

@@ -1,11 +1,8 @@
 package com.xixi.todo.nativeapp.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,7 +49,7 @@ import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
  *   深色换靛 / 玫 / 青（Web body.dark-mode 同款），亮度压低，避免深底上发白。
  */
 @Composable
-fun AuroraLayer(modifier: Modifier = Modifier) {
+fun AuroraLayer(modifier: Modifier = Modifier, paused: Boolean = false) {
     val dark = LocalIsDark.current
 
     // 三颗光斑的配色（浅 / 深），alpha 直接取自 Web 的 rgba
@@ -61,42 +61,20 @@ fun AuroraLayer(modifier: Modifier = Modifier) {
         val w = maxWidth
         val h = maxHeight
 
-        // 三颗各自一条无限往返。用 keyframes 精确落在 0%/50%/100% 三个点上，
-        // RepeatMode.Reverse 让它到 100% 之后原路退回（等价 Web 的 alternate）。
-        val t = rememberInfiniteTransition(label = "aurora")
-        val p1 by t.animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 4400
-                    0.5f at 2200 using LinearEasing
-                },
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "aurora1"
-        )
-        val p2 by t.animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 4800
-                    0.5f at 2400 using LinearEasing
-                },
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "aurora2"
-        )
-        val p3 by t.animateFloat(
-            initialValue = 0f, targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 3600
-                    0.5f at 1800 using LinearEasing
-                },
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "aurora3"
-        )
+        // ★2026-12-25 性能：改用可暂停的 Animatable 往返（原来 rememberInfiniteTransition
+        //   无法暂停，滚动时三颗大光斑仍每帧改矩阵 ⇒ contentBackdrop 每帧重录 ⇒
+        //   顶栏模糊 + 底栏 AGSL 折射每帧重算，这是「滑动每个页面都卡」的共性根因）。
+        //   滚动期间冻结光斑，松手后从当前位置继续流动，视觉无跳变。
+        val a1 = remember { Animatable(0f) }
+        val a2 = remember { Animatable(0f) }
+        val a3 = remember { Animatable(0f) }
+        LaunchedEffect(paused) {
+            if (!paused) {
+                launch { oscillate(a1, 4400) }
+                launch { oscillate(a2, 4800) }
+                launch { oscillate(a3, 3600) }
+            }
+        }
 
         // ★2026-11-04 用户：「整个背景的光球再大一点，流动再快一点点。
         //   我好像只看到下方有，上方的光球呢？」
@@ -114,9 +92,9 @@ fun AuroraLayer(modifier: Modifier = Modifier) {
             size = d1,
             baseX = w * -0.22f,
             baseY = h * -0.10f,
-            dx = { seg(p1, 0f, w.value * 0.12f, w.value * -0.09f).dp },
-            dy = { seg(p1, 0f, h.value * -0.08f, h.value * 0.10f).dp },
-            scale = { seg(p1, 1f, 1.25f, 1.08f) }
+            dx = { seg(a1.value, 0f, w.value * 0.12f, w.value * -0.09f).dp },
+            dy = { seg(a1.value, 0f, h.value * -0.08f, h.value * 0.10f).dp },
+            scale = { seg(a1.value, 1f, 1.25f, 1.08f) }
         )
         // ② 粉 —— 右下，直径 100vw
         val d2 = w * 1.00f
@@ -125,9 +103,9 @@ fun AuroraLayer(modifier: Modifier = Modifier) {
             size = d2,
             baseX = w - d2 + w * 0.18f,
             baseY = h - d2 + h * 0.10f,
-            dx = { seg(p2, 0f, w.value * -0.11f, w.value * 0.08f).dp },
-            dy = { seg(p2, 0f, h.value * 0.06f, h.value * -0.10f).dp },
-            scale = { seg(p2, 1.12f, 0.88f, 1.28f) }
+            dx = { seg(a2.value, 0f, w.value * -0.11f, w.value * 0.08f).dp },
+            dy = { seg(a2.value, 0f, h.value * 0.06f, h.value * -0.10f).dp },
+            scale = { seg(a2.value, 1.12f, 0.88f, 1.28f) }
         )
         // ③ 青 —— 中上（16vw / -6vh），直径 80vw（★这颗原来几乎在屏幕外）
         val d3 = w * 0.80f
@@ -136,9 +114,9 @@ fun AuroraLayer(modifier: Modifier = Modifier) {
             size = d3,
             baseX = w * 0.16f,
             baseY = h * -0.06f,
-            dx = { seg(p3, 0f, w.value * -0.10f, w.value * 0.12f).dp },
-            dy = { seg(p3, 0f, h.value * -0.09f, h.value * 0.06f).dp },
-            scale = { seg(p3, 0.95f, 1.22f, 1.05f) }
+            dx = { seg(a3.value, 0f, w.value * -0.10f, w.value * 0.12f).dp },
+            dy = { seg(a3.value, 0f, h.value * -0.09f, h.value * 0.06f).dp },
+            scale = { seg(a3.value, 0.95f, 1.22f, 1.05f) }
         )
     }
 }
@@ -201,4 +179,12 @@ private fun seg(p: Float, a: Float, b: Float, c: Float): Float {
 private fun smooth(t: Float): Float {
     val x = t.coerceIn(0f, 1f)
     return x * x * (3f - 2f * x)
+}
+
+/** 单程 [halfMs] 毫秒的线性往返，周期与原来 keyframes + RepeatMode.Reverse 一致。 */
+private suspend fun oscillate(a: Animatable<Float, *>, halfMs: Int) {
+    while (true) {
+        a.animateTo(1f, tween(halfMs, easing = LinearEasing))
+        a.animateTo(0f, tween(halfMs, easing = LinearEasing))
+    }
 }
