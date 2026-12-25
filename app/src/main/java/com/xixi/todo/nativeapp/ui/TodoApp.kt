@@ -690,7 +690,12 @@ fun TodoApp(
                         isDark = isDark,
                         onExit = { multiSelect = false; selectedIds = emptySet() },
                         onSelectAll = {
-                            val scopeList = if (cardViewOn) todos else visible
+                            // 卡片视图按当前页可见范围全选（星标/计划=未完成，已完成=已完成）
+                            val scopeList = when {
+                                cardViewOn && cardTab == "done" -> todos.filter { it.done }
+                                cardViewOn -> todos.filter { !it.done }
+                                else -> visible
+                            }
                             selectedIds = if (selectedIds.size == scopeList.size) emptySet()
                                           else scopeList.map { it.id }.toSet()
                         },

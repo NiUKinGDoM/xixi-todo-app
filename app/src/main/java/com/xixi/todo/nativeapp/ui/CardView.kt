@@ -298,8 +298,11 @@ private fun CardTaskLine(
                             DateTag.SHORT, DateTag.SHORT_RED ->
                                 if (todo.due == today) "今天"
                                 else todo.due.substring(8).trimStart('0') + "日"
-                            DateTag.FULL -> if (todo.due == today) "今天"
-                                           else todo.due.substring(5).replace("-", "月") + "日"
+                            DateTag.FULL -> when (todo.due) {
+                                today -> "今天"
+                                plusDaysSafe(today, 1) -> "明天"
+                                else -> todo.due.substring(5).replace("-", "月") + "日"
+                            }
                             DateTag.NONE -> ""
                         }
                         // 年视图短日期胶囊按参考图统一红色；分类卡短日期蓝色、逾期才红
@@ -744,8 +747,8 @@ private fun PlanPage(
                     anchor = next
                     if (mode == "month") {
                         val ym = YearMonth.of(next.year, next.monthValue)
-                        selectedDay = if (selectedDay.year == next.year && selectedDay.monthValue == next.monthValue)
-                            selectedDay else minOf(selectedDay, ym.atEndOfMonth())
+                        // ★按「日」clamp 到目标月，不能 minOf 两个 LocalDate（会跨月错位）
+                        selectedDay = ym.atDay(minOf(selectedDay.dayOfMonth, ym.lengthOfMonth()))
                     }
                 }
                 Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.30f, flat = true)
@@ -778,7 +781,7 @@ private fun PlanPage(
                 }
                 "month" -> {
                     item(key = "month-grid") {
-                        MonthCalendarGrid(anchor, selectedDay, todos,
+                        MonthCalendarGrid(anchor, selectedDay, todos, today,
                             onSelectDay = { d -> selectedDay = d; anchor = d })
                     }
                     val ds = selectedDay.format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -853,7 +856,7 @@ private fun WeekList(
             val d = mon.plusDays(idx.toLong())
             val ds = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
             val dayAll = todos.filter { it.due == ds }
-            val isToday = d == LocalDate.now()
+            val isToday = ds == today
             Column(Modifier.fillMaxWidth()
                 .then(if (isToday) Modifier.background(AccentIndigo.copy(alpha = 0.10f)) else Modifier)) {
                 Row(
@@ -952,6 +955,7 @@ private fun MonthCalendarGrid(
     anchor: LocalDate,
     selectedDay: LocalDate,
     todos: List<Todo>,
+    today: String,
     onSelectDay: (LocalDate) -> Unit
 ) {
     val ym = YearMonth.of(anchor.year, anchor.monthValue)
@@ -993,11 +997,11 @@ private fun MonthCalendarGrid(
                                     color = when {
                                         sel -> Color.White
                                         !inMonth -> InkMuted.copy(alpha = 0.5f)
-                                        d == LocalDate.now() -> AccentIndigo
+                                        d.format(DateTimeFormatter.ISO_LOCAL_DATE) == today -> AccentIndigo
                                         else -> Ink
                                     },
                                     fontSize = Type.CAPTION,
-                                    fontWeight = if (sel || d == LocalDate.now()) FontWeight.Bold else FontWeight.Normal)
+                                    fontWeight = if (sel || d.format(DateTimeFormatter.ISO_LOCAL_DATE) == today) FontWeight.Bold else FontWeight.Normal)
                             }
                             val dayTasks = byDate[d.format(DateTimeFormatter.ISO_LOCAL_DATE)].orEmpty()
                             if (dayTasks.isNotEmpty()) {

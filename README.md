@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.5.0**（versionCode 55）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=55 → `1.0.5.0`）
+- 当前版本：**v1.0.5.1**（versionCode 56）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=56 → `1.0.5.1`）
 
 ## 下载与安装
 
@@ -116,6 +116,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.1
+- **优化**：卡片日期胶囊补「明天」显示，与原列表口径一致
+- **修复**：月视图翻月选中日按「日」clamp，修复 31 日翻短月错位；卡片视图多选全选按当前页范围；「今天」高亮统一日期基准；日期胶囊补「明天」
 
 ### v1.0.5.0
 - **新增**：设置新增「卡片视图」开关，开启后切换卡片式首页（星标 / 计划 / 已完成），底栏同步换成三段菜单，顶栏/底栏/极光背景/平面玻璃与原界面完全一致
