@@ -4,7 +4,7 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
 - 当前版本：**v1.0.5.1**（versionCode 56）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=56 → `1.0.5.1`）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=57 → `1.0.5.2`）
 
 ## 下载与安装
 
@@ -116,6 +116,11 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.2
+- **新增**：设置 → 视图 → 分类管理，支持新增/重命名/改色/删除分类，删除后待办归入第一项
+- **优化**：年视图按高度贪心分列消除大片空白；月份胶囊头对齐真机截图
+- **修复**：分类删除后清除残留筛选态
 
 ### v1.0.5.1
 - **优化**：卡片日期胶囊补「明天」显示，与原列表口径一致

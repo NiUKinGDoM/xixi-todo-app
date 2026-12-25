@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 
+import com.xixi.todo.nativeapp.data.Categories
+import com.xixi.todo.nativeapp.data.CategoryDef
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.data.TodoStore
 import com.xixi.todo.nativeapp.data.TodoSync
@@ -85,7 +87,8 @@ fun AddDialog(
     onAdd: (String, String, String, String, String, String, String) -> Unit,
     categoryOn: Boolean = false,
     initialCategory: String = "",
-    initialDue: String = ""
+    initialDue: String = "",
+    categories: List<CategoryDef> = Categories.DEFAULT
 ) {
     var text by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
@@ -94,7 +97,7 @@ fun AddDialog(
     var repeat by remember { mutableStateOf("none") }
     var note by remember { mutableStateOf("") }
     var category by remember {
-        mutableStateOf(if (initialCategory.isNotBlank()) initialCategory else Todo.CATEGORIES[0])
+        mutableStateOf(if (initialCategory.isNotBlank()) initialCategory else categories.first().name)
     }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
@@ -128,7 +131,7 @@ fun AddDialog(
             if (categoryOn) {
                 Spacer(Modifier.height(14.dp))
                 FieldLabel("分类")
-                CategoryChips(category) { category = it }
+                CategoryChips(category, categories) { category = it }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -182,7 +185,8 @@ fun EditDialog(
     onDismiss: () -> Unit,
     onSave: (Todo) -> Unit,
     onDelete: () -> Unit,
-    categoryOn: Boolean = false
+    categoryOn: Boolean = false,
+    categories: List<CategoryDef> = Categories.DEFAULT
 ) {
     var text by remember { mutableStateOf(todo.title) }
     var priority by remember { mutableStateOf(todo.priority) }
@@ -192,7 +196,7 @@ fun EditDialog(
     var note by remember { mutableStateOf(todo.note) }
     var pinned by remember { mutableStateOf(todo.pinned) }
     var category by remember {
-        mutableStateOf(Todo.CATEGORIES.firstOrNull { it == todo.category } ?: Todo.CATEGORIES[0])
+        mutableStateOf(categories.firstOrNull { it.name == todo.category }?.name ?: categories.first().name)
     }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
@@ -226,7 +230,7 @@ fun EditDialog(
             if (categoryOn) {
                 Spacer(Modifier.height(14.dp))
                 FieldLabel("分类")
-                CategoryChips(category) { category = it }
+                CategoryChips(category, categories) { category = it }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -419,7 +423,9 @@ fun SettingsDialog(
     onThemeMode: (String) -> Unit = {},
     onBatteryWhitelist: () -> Unit = {},
     onCardView: (Boolean) -> Unit = {},
-    onCategoryOn: (Boolean) -> Unit = {}
+    onCategoryOn: (Boolean) -> Unit = {},
+    categories: List<CategoryDef> = Categories.DEFAULT,
+    onOpenCategories: () -> Unit = {}
 ) {
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
@@ -741,6 +747,13 @@ fun SettingsDialog(
                     onCategoryOn(categoryOn)
                     AppToast.show(if (categoryOn) "分类已开启" else "分类已关闭")
                 }
+                SettingAction(
+                    "分类管理",
+                    "添加、编辑或删除分类，共 ${categories.size} 类",
+                    TodoIcon.EDIT,
+                    badge = "${categories.size} 类",
+                    onClick = onOpenCategories
+                )
             }
 
             SettingSection("提醒", TodoIcon.OVERDUE) {
@@ -846,11 +859,11 @@ private fun segButtons(labels: List<String>, selected: Int, onSelect: (Int) -> U
  * 色点与卡片视图 CATEGORY_STYLES 同序，选中态用原 App 靛蓝玻璃。
  */
 @Composable
-private fun CategoryChips(selected: String, onSelect: (String) -> Unit) {
-    val colors = listOf(
-        Palette.blue, Palette.orange, Palette.purple, Palette.teal,
-        Palette.successLight, Palette.warnDeep, Palette.info, Palette.violet
-    )
+private fun CategoryChips(
+    selected: String,
+    categories: List<CategoryDef>,
+    onSelect: (String) -> Unit
+) {
     val isDark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current
     Row(
         Modifier.fillMaxWidth()
@@ -863,7 +876,9 @@ private fun CategoryChips(selected: String, onSelect: (String) -> Unit) {
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Todo.CATEGORIES.forEachIndexed { i, label ->
+        categories.forEach { cat ->
+            val label = cat.name
+            val dotColor = Categories.parseColor(cat.colorHex)
             val on = label == selected
             Box(
                 Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(9.dp))
@@ -872,7 +887,7 @@ private fun CategoryChips(selected: String, onSelect: (String) -> Unit) {
                     .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(colors[i]))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
                     Spacer(Modifier.width(5.dp))
                     Text(label, color = if (on) AccentIndigo else InkSecondary,
                         fontSize = Type.TINY,
@@ -1175,6 +1190,151 @@ fun ChangelogDialog(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
             GlassButton("关闭", primary = true, onClick = onDismiss)
+        }
+    }
+}
+
+/**
+ * 分类管理：新增 / 重命名 / 改色 / 删除（设置 → 视图 → 分类管理）。
+ * 删除的分类下待办由 TodoApp 归入第一项「收集箱」，不丢数据。
+ */
+@Composable
+fun CategoryManagerDialog(
+    categories: List<CategoryDef>,
+    onSave: (List<CategoryDef>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var list by remember { mutableStateOf(categories) }
+    var editingIndex by remember { mutableStateOf(-1) }   // -1=未编辑，>=0=编辑第几项，Int.MAX_VALUE=新增
+    var draftName by remember { mutableStateOf("") }
+    var draftColor by remember { mutableStateOf(Categories.COLOR_SWATCHES[0]) }
+    var pendingDelete by remember { mutableStateOf<CategoryDef?>(null) }
+
+    fun openAdd() {
+        editingIndex = Int.MAX_VALUE
+        draftName = ""
+        draftColor = Categories.COLOR_SWATCHES[list.size % Categories.COLOR_SWATCHES.size]
+        pendingDelete = null
+    }
+    fun openEdit(i: Int) {
+        editingIndex = i
+        draftName = list[i].name
+        draftColor = list[i].colorHex
+        pendingDelete = null
+    }
+    fun commitDraft() {
+        val name = draftName.trim().take(12)
+        if (name.isBlank()) { AppToast.show("分类名不能为空"); return }
+        if (list.any { it.name == name && (editingIndex == Int.MAX_VALUE || list[editingIndex].name != name) }) {
+            AppToast.show("已有同名分类")
+            return
+        }
+        list = if (editingIndex == Int.MAX_VALUE) list + CategoryDef(name, draftColor)
+               else list.toMutableList().also { it[editingIndex] = CategoryDef(name, draftColor) }
+        editingIndex = -1
+    }
+
+    dialogScope(onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            DialogTitle("分类管理")
+            Spacer(Modifier.height(4.dp))
+            Text("自定义分类名称与颜色，删除后该分类下的待办会归入「${list.firstOrNull()?.name ?: "收集箱"}」",
+                color = InkMuted, fontSize = Type.TINY)
+            Spacer(Modifier.height(10.dp))
+
+            list.forEachIndexed { i, c ->
+                val tint = Categories.parseColor(c.colorHex)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                        .flatCard(veil = 0.55f, dark = com.xixi.todo.nativeapp.ui.theme.LocalIsDark.current)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(tint))
+                    Spacer(Modifier.width(8.dp))
+                    Text(c.name, color = Ink, fontSize = Type.BODY, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("编辑", color = AccentIndigo, fontSize = Type.TINY,
+                        modifier = Modifier.safeClickable { openEdit(i) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp))
+                    Text("删除", color = com.xixi.todo.nativeapp.ui.theme.DangerRed, fontSize = Type.TINY,
+                        modifier = Modifier.safeClickable {
+                            if (list.size <= 1) { AppToast.show("至少保留一个分类"); return@safeClickable }
+                            pendingDelete = c
+                        }.padding(horizontal = 6.dp, vertical = 4.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+
+            if (editingIndex >= 0) {
+                Spacer(Modifier.height(6.dp))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                        .glassStatic(corner = Radii.INPUT, veil = 0.30f, flat = true)
+                        .padding(10.dp)
+                ) {
+                    Text(if (editingIndex == Int.MAX_VALUE) "新增分类" else "编辑分类",
+                        color = Ink, fontSize = Type.CAPTION, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    GlassTextField(value = draftName, onValueChange = { draftName = it },
+                        placeholder = "分类名称（最多 12 字）", singleLine = true)
+                    Spacer(Modifier.height(8.dp))
+                    Text("颜色", color = InkSecondary, fontSize = Type.TINY)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Categories.COLOR_SWATCHES.forEach { hex ->
+                            val on = draftColor.equals(hex, ignoreCase = true)
+                            Box(
+                                Modifier.size(24.dp).clip(CircleShape)
+                                    .background(Categories.parseColor(hex))
+                                    .then(if (on) Modifier.border(2.dp, Ink, CircleShape) else Modifier)
+                                    .safeClickable { draftColor = hex }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { GlassButton("取消", onClick = { editingIndex = -1 }) }
+                        Box(Modifier.weight(1f)) { GlassButton("保存", primary = true, onClick = { commitDraft() }) }
+                    }
+                }
+            }
+
+            if (pendingDelete != null) {
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
+                        .glassStatic(corner = Radii.INPUT, veil = 0.30f, flat = true)
+                        .padding(10.dp)
+                ) {
+                    Text("删除「${pendingDelete!!.name}」？该分类下待办将归入「${list.first().name}」",
+                        color = Ink, fontSize = Type.TINY)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { GlassButton("取消", onClick = { pendingDelete = null }) }
+                        Box(Modifier.weight(1f)) {
+                            GlassButton("删除", onClick = {
+                                val target = pendingDelete ?: return@GlassButton
+                                list = list.filter { it.name != target.name }
+                                pendingDelete = null
+                                AppToast.show("已删除「${target.name}」")
+                            })
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            GlassButton("＋ 新增分类", onClick = { openAdd() })
+            Spacer(Modifier.height(8.dp))
+            GlassButton("完成", primary = true, onClick = {
+                onSave(list)
+                onDismiss()
+            })
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

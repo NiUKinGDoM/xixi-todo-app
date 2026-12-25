@@ -51,6 +51,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xixi.todo.nativeapp.data.Categories
+import com.xixi.todo.nativeapp.data.CategoryDef
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 import com.xixi.todo.nativeapp.ui.theme.AccentIndigo
@@ -83,7 +85,7 @@ import java.util.Locale
 
 private data class CategoryStyle(val name: String, val color: Color, val symbol: String)
 
-private val CATEGORY_STYLES = listOf(
+private val DEFAULT_STYLES = listOf(
     CategoryStyle("收集箱", Palette.blue, "box"),
     CategoryStyle("自媒体", Palette.orange, "horn"),
     CategoryStyle("工作", Palette.purple, "grid"),
@@ -93,14 +95,22 @@ private val CATEGORY_STYLES = listOf(
     CategoryStyle("生活", Palette.info, "home"),
     CategoryStyle("学习", Palette.violet, "pen")
 )
+private val SYMBOL_BY_NAME = DEFAULT_STYLES.associate { it.name to it.symbol }
 
-private val CATEGORY_BY_NAME = CATEGORY_STYLES.associateBy { it.name }
+/** 可编辑分类：每次组合从 TodoApp 传入当前定义，卡片视图与弹窗共用同一份。 */
+private var ACTIVE_STYLES: List<CategoryStyle> = DEFAULT_STYLES
+private val ACTIVE_BY_NAME get() = ACTIVE_STYLES.associateBy { it.name }
+
+private fun stylesOf(defs: List<CategoryDef>): List<CategoryStyle> =
+    if (defs.isEmpty()) DEFAULT_STYLES else defs.map {
+        CategoryStyle(it.name, Categories.parseColor(it.colorHex), SYMBOL_BY_NAME[it.name] ?: "box")
+    }
 
 private fun Todo.cardCategory(): String =
-    CATEGORY_BY_NAME[category]?.name ?: CATEGORY_STYLES[0].name
+    ACTIVE_BY_NAME[category]?.name ?: ACTIVE_STYLES.first().name
 
 private fun Todo.cardStyle(): CategoryStyle =
-    CATEGORY_BY_NAME[cardCategory()] ?: CATEGORY_STYLES[0]
+    ACTIVE_BY_NAME[cardCategory()] ?: ACTIVE_STYLES.first()
 
 private val DAY_COLORS = listOf(
     Palette.violet, Palette.teal, Palette.orange, Palette.teal,
@@ -449,11 +459,13 @@ private fun CardHeader(
     onAdd: () -> Unit
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth()
+            .background(labelColor.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val chip = Modifier.clip(RoundedCornerShape(Radii.PILL.dp))
-            .background(labelColor.copy(alpha = 0.14f))
+            .background(labelColor.copy(alpha = 0.22f))
             .then(if (onLabelClick != null) Modifier.safeClickable { onLabelClick() } else Modifier)
             .padding(horizontal = 7.dp, vertical = 3.dp)
         Box(chip) { Text(label, color = labelColor, fontSize = Type.TINY, fontWeight = FontWeight.Bold) }
@@ -547,11 +559,16 @@ private fun StarPage(
 ) {
     var selectedCategory by remember { mutableStateOf("") }
     LaunchedEffect(categoryOn) { if (!categoryOn) selectedCategory = "" }
+    LaunchedEffect(ACTIVE_STYLES) {
+        if (selectedCategory.isNotBlank() && ACTIVE_STYLES.none { it.name == selectedCategory }) {
+            selectedCategory = ""
+        }
+    }
     // ★sorted 引用稳定（derivedStateOf），按 todos 缓存分组，切页/滚动零重算
     val active = remember(todos) { todos.filter { !it.done } }
     val byCat = remember(todos) { active.groupBy { it.cardCategory() } }
     val doneByCat = remember(todos) { todos.filter { it.done }.groupBy { it.cardCategory() } }
-    val cats = CATEGORY_STYLES
+    val cats = ACTIVE_STYLES
 
     Column(Modifier.fillMaxSize()) {
         if (categoryOn) {
@@ -801,8 +818,8 @@ private fun PlanPage(
                         }
                     }
                 }
-                "year" -> items(6, key = { "yr-$it" }) { row ->
-                    YearRow(anchor, row, todos, today, cb, multiSelect, selectedIds, onAdd,
+                "year" -> item(key = "year") {
+                    YearWaterfall(anchor, todos, today, cb, multiSelect, selectedIds, onAdd,
                         onOpenMonth = { m ->
                             mode = "month"
                             anchor = LocalDate.of(anchor.year, m, 1)
@@ -903,11 +920,13 @@ private fun WeekList(
     }
 }
 
-/** 年视图两列中的一行（2 个月），作为 LazyColumn 的一个 item */
+/**
+ * 年视图：12 个月按估算高度贪心分列，消除左列空月卡下方的大片空白。
+ * 空月份卡压成一行淡色胶囊头，有任务卡最多 2 条 + 下钻提示。
+ */
 @Composable
-private fun YearRow(
+private fun YearWaterfall(
     anchor: LocalDate,
-    row: Int,
     todos: List<Todo>,
     today: String,
     cb: RowCallbacks,
@@ -916,32 +935,50 @@ private fun YearRow(
     onAdd: (String?, String?) -> Unit,
     onOpenMonth: (Int) -> Unit
 ) {
+    val byMonth = (1..12).associate { m ->
+        val prefix = String.format("%04d-%02d", anchor.year, m)
+        m to todos.filter { it.due.startsWith(prefix) }
+    }
+    val heights = intArrayOf(0, 0)
+    val cols = listOf(ArrayList<Int>(), ArrayList<Int>())
+    (1..12).forEach { m ->
+        val cnt = byMonth[m].orEmpty().size
+        val est = if (cnt == 0) 44 else 44 + minOf(cnt, 2) * 56 + (if (cnt > 2) 18 else 0)
+        val target = if (heights[0] <= heights[1]) 0 else 1
+        cols[target].add(m)
+        heights[target] += est + 10
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        for (col in 0..1) {
-            val m = row * 2 + col + 1
-            val prefix = String.format("%04d-%02d", anchor.year, m)
-            val list = todos.filter { it.due.startsWith(prefix) }
-            val tint = MONTH_COLORS[m - 1]
-            Column(Modifier.weight(1f)
-                .clip(RoundedCornerShape(Radii.SUB.dp))
-                .flatCard(veil = 0.55f, dark = LocalIsDark.current)) {
-                CardHeader("${m}月", tint, "${list.size} 项",
-                    onLabelClick = { onOpenMonth(m) },
-                    onAdd = { onAdd(null, prefix + "-01") })
-                Column(Modifier.padding(bottom = 2.dp)) {
-                    list.take(2).forEachIndexed { i, t ->
-                        if (i > 0) Box(thinDivider())
-                        CardTaskLine(t, today, DateTag.SHORT_RED, false, true,
-                            multiSelect, t.id in selectedIds, cb)
-                    }
-                    if (list.size > 2) {
-                        Text("还有 ${list.size - 2} 项 · 点月份查看", color = InkMuted,
-                            fontSize = Type.TINY,
-                            modifier = Modifier.padding(start = 10.dp, top = 2.dp)
-                                .safeClickable { onOpenMonth(m) })
+        cols.forEach { months ->
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                months.forEach { m ->
+                    val prefix = String.format("%04d-%02d", anchor.year, m)
+                    val list = byMonth[m].orEmpty()
+                    val tint = MONTH_COLORS[m - 1]
+                    Column(Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(Radii.SUB.dp))
+                        .flatCard(veil = 0.55f, dark = LocalIsDark.current)) {
+                        CardHeader("${m}月", tint, "${list.size} 项",
+                            onLabelClick = { onOpenMonth(m) },
+                            onAdd = { onAdd(null, prefix + "-01") })
+                        if (list.isNotEmpty()) {
+                            Column(Modifier.padding(bottom = 2.dp)) {
+                                list.take(2).forEachIndexed { i, t ->
+                                    if (i > 0) Box(thinDivider())
+                                    CardTaskLine(t, today, DateTag.SHORT_RED, false, true,
+                                        multiSelect, t.id in selectedIds, cb)
+                                }
+                                if (list.size > 2) {
+                                    Text("还有 ${list.size - 2} 项 · 点月份查看", color = InkMuted,
+                                        fontSize = Type.TINY,
+                                        modifier = Modifier.padding(start = 10.dp, top = 2.dp)
+                                            .safeClickable { onOpenMonth(m) })
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1062,6 +1099,7 @@ private fun DonePage(
 @Composable
 fun CardViewContent(
     todos: List<Todo>,
+    categories: List<CategoryDef>,
     categoryOn: Boolean,
     tab: String,
     cb: RowCallbacks,
@@ -1072,6 +1110,7 @@ fun CardViewContent(
     onAdd: (String?, String?) -> Unit,
     onSelectTab: (String) -> Unit
 ) {
+    ACTIVE_STYLES = stylesOf(categories)
     val sorted by remember { derivedStateOf { sortTodos(todos.toList()) } }
     val today = remember { java.time.LocalDate.now().toString() }
     val hapticView = LocalView.current

@@ -44,6 +44,8 @@ import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 import com.xixi.todo.nativeapp.data.Prefs
+import com.xixi.todo.nativeapp.data.Categories
+import com.xixi.todo.nativeapp.data.CategoryDef
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.data.TodoStore
 import com.xixi.todo.nativeapp.data.TodoSync
@@ -155,6 +157,8 @@ fun TodoApp(
         }
     }
     var categoryOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CATEGORY_ON, true)) }
+    var categories by remember { mutableStateOf(Categories.load(ctx)) }
+    var showCategoryManager by remember { mutableStateOf(false) }
     var pendingAddCategory by remember { mutableStateOf("") }
     var pendingAddDue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -614,6 +618,7 @@ fun TodoApp(
                         if (cardViewOn) {
                             CardViewContent(
                                 todos = todos,
+                                categories = categories,
                                 categoryOn = categoryOn,
                                 tab = cardTab,
                                 cb = cardCallbacks,
@@ -817,6 +822,7 @@ fun TodoApp(
         AddDialog(
             onDismiss = { showAdd = false },
             categoryOn = categoryOn,
+            categories = categories,
             initialCategory = pendingAddCategory,
             initialDue = pendingAddDue,
             onAdd = { title, priority, due, time, repeat, note, category ->
@@ -842,6 +848,7 @@ fun TodoApp(
             todo = todo,
             onDismiss = { editing = null },
             categoryOn = categoryOn,
+            categories = categories,
             onSave = { changed ->
                 val i = todos.indexOfFirst { it.id == changed.id }
                 if (i >= 0) todos[i] = changed
@@ -938,7 +945,28 @@ fun TodoApp(
                 multiSelect = false; selectedIds = emptySet()
                 scope.launch { cardLazyState.scrollToItem(0) }
             },
-            onCategoryOn = { categoryOn = it }
+            onCategoryOn = { categoryOn = it },
+            categories = categories,
+            onOpenCategories = { showCategoryManager = true }
+        )
+    }
+    if (showCategoryManager) {
+        CategoryManagerDialog(
+            categories = categories,
+            onSave = { next ->
+                categories = next
+                Categories.save(ctx, next)
+                val valid = next.map { it.name }.toSet()
+                // 删除的分类下待办归入第一项（category 置空，显示时落到收集箱）
+                for (i in todos.indices) {
+                    if (todos[i].category.isNotBlank() && todos[i].category !in valid) {
+                        todos[i] = todos[i].copy(category = "")
+                    }
+                }
+                persist()
+                AppToast.show("分类已保存")
+            },
+            onDismiss = { showCategoryManager = false }
         )
     }
     // ★Toast 必须在所有弹窗之后绘制（最上层）—— 原来挂在内容 Box 里，

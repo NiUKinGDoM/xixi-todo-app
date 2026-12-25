@@ -11,6 +11,10 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.5.2", "2026-12-25",
+            added = listOf("分类改为可编辑：设置 → 视图 → 分类管理，支持新增、重命名、改色、删除，删除后该分类下待办归入第一项"),
+            optimized = listOf("年视图按估算高度贪心分列，消除空月份卡下方大片空白；月份胶囊头改淡色通栏 + 彩色胶囊文字"),
+            fixed = listOf("分类删除后清除残留筛选状态，避免停在空分类")),
         VersionNote("v1.0.5.1", "2026-12-25",
             optimized = listOf("卡片日期胶囊补「明天」显示，与原列表口径一致"),
             fixed = listOf(
