@@ -565,10 +565,12 @@ private fun StarPage(
         }
     }
     // ★sorted 引用稳定（derivedStateOf），按 todos 缓存分组，切页/滚动零重算
-    val active = remember(todos) { todos.filter { !it.done } }
-    val byCat = remember(todos) { active.groupBy { it.cardCategory() } }
-    val doneByCat = remember(todos) { todos.filter { it.done }.groupBy { it.cardCategory() } }
     val cats = ACTIVE_STYLES
+    val active = remember(todos, cats) { todos.filter { !it.done } }
+    // ★byCat 依赖 cats：云端同步改了分类定义而 todos 未变时，也必须重新分组，
+    //   否则被删分类下的待办会继续留在旧分组里（缓存的是旧 ACTIVE_STYLES 的归属）
+    val byCat = remember(todos, cats) { active.groupBy { it.cardCategory() } }
+    val doneByCat = remember(todos, cats) { todos.filter { it.done }.groupBy { it.cardCategory() } }
 
     Column(Modifier.fillMaxSize()) {
         if (categoryOn) {
@@ -1112,7 +1114,8 @@ fun CardViewContent(
 ) {
     ACTIVE_STYLES = stylesOf(categories)
     val sorted by remember { derivedStateOf { sortTodos(todos.toList()) } }
-    val today = remember { java.time.LocalDate.now().toString() }
+    // 不用 remember：App 跨零点常驻时「今天」必须跟着变，否则计划页会停在昨天
+    val today = java.time.LocalDate.now().toString()
     val hapticView = LocalView.current
     val keys = listOf("star", "plan", "done")
     val liveTab by rememberUpdatedState(tab)

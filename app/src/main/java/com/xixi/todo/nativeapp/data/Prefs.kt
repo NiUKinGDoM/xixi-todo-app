@@ -27,6 +27,8 @@ object Prefs {
     const val KEY_CARD_VIEW = "card_view_on"                  // 卡片视图开关（关闭保持原 Liquid 界面）
     const val KEY_CATEGORY_ON = "category_on"                 // 分类功能开关（卡片视图内是否启用分类）
     const val KEY_CATEGORIES = "categories_v1"                // 可编辑分类定义（JSON：name + color）
+    const val KEY_CAT_UPDATED_AT = "categories_updated_at"    // 分类本地最后改动时间（WebDAV 判新旧）
+    const val KEY_CAT_PUSHED_AT = "categories_pushed_at"      // 分类最后一次成功推送时间
     const val KEY_PLANS_VIEW = "plans_view_list"              // 计划页 true=列表 / false=日历
     const val KEY_RECORDS_VIEW = "records_view_list"          // 记录页 true=列表 / false=山册
     // ★2026-11-04 每页条数（对齐 Web 的 RemoteConfig pageSize：5~50，默认 10）

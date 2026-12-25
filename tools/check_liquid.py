@@ -136,6 +136,11 @@ check("设置页账号输入", "账号（邮箱）" in dialogs)
 check("设置页密码输入", "应用密码（不是登录密码）" in dialogs)
 check("Keystore 加密密码", "SecretBox" in sync and "KeyGenParameterSpec" in secret)
 check("云端文件名与桌面版同名", '"todos.json"' in sync)
+check("分类定义云端文件与桌面版同名", '"categories.json"' in sync and "categories.meta.json" in sync)
+check("分类定义独立时间戳同步", "syncCategoriesOnce" in sync and "Categories.readMeta" in sync)
+check("分类退出前补推", "flushCategoriesOnExit" in sync and "flushOnExit" in sync)
+check("分类改名迁移待办", "val rename" in app and "persistCategories()" in app)
+check("分类缓存随定义变化失效", "remember(todos, cats)" in read(UI / "CardView.kt"))
 
 # 8. 数据字段对齐桌面版
 store = read(SRC / "data/TodoStore.kt")

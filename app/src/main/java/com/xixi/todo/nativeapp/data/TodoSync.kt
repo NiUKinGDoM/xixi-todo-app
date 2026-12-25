@@ -16,17 +16,21 @@ import java.util.concurrent.TimeUnit
  *   · OkHttp + BasicAuth
  *   · 密码走 SecretBox（Android Keystore AES-GCM）加密存储
  *   · 目标目录先 MKCOL（405 = 已存在也算成功）
- *   · 云端文件名固定 todos.json，和桌面版同名，两边直接互通
+ *   · 云端文件名固定 todos.json / categories.json，和桌面版同名，两边直接互通
  *
- * 判新旧：云端额外传一个 todos.meta.json，里面 {"updatedAt": 毫秒时间戳}。
- * 谁的时间戳新就以谁为准 —— 避免「手机改了、电脑也改了，一同步就互相覆盖」。
- * 老版本云端没有 meta 时按「云端有内容就用云端」，兼容旧数据。
+ * 判新旧：云端额外传 todos.meta.json / categories.meta.json，
+ * 里面 {"updatedAt": 毫秒时间戳}。谁的时间戳新就以谁为准 ——
+ * 避免「手机改了、电脑也改了，一同步就互相覆盖」。
+ * 分类定义独立于待办，各自一套时间戳：改分类不会覆盖另一端刚改的待办，反之亦然。
  */
 object TodoSync {
     private const val PREFS = "todo_sync"
     private const val DIR = "xixi-todo"
     private const val FILE = "todos.json"
     private const val META = "todos.meta.json"
+    private const val CAT_FILE = "categories.json"
+    private const val CAT_META = "categories.meta.json"
+    private const val MISSING_MSG = "云端还没有文件"
 
     data class Config(
         val url: String = "",
@@ -40,6 +44,8 @@ object TodoSync {
 
     /** 同步结果：数据 + 云端时间戳，供调用方写本地 meta。 */
     data class Pull(val content: String, val updatedAt: Long)
+
+    private class NotFound : Exception(MISSING_MSG)
 
     fun load(ctx: Context): Config {
         val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -115,71 +121,48 @@ object TodoSync {
         }
     }
 
-    /** 上传数据 + 时间戳。meta 写失败也要让主数据算上传成功（老客户端还能读）。 */
-    fun upload(ctx: Context, content: String, updatedAt: Long): Pair<Boolean, String> {
-        val c = load(ctx)
-        if (!c.ready) return false to "同步配置不完整"
+    /** 上传单个文件（先确保目录存在）。 */
+    private fun putFile(c: Config, name: String, content: String): Pair<Boolean, String> {
         if (!ensureDir(c)) return false to "建不了目录 $DIR"
         return try {
             val req = Request.Builder()
-                .url(cloudUrl(c, FILE))
+                .url(cloudUrl(c, name))
                 .header("Authorization", auth(c))
                 .put(content.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             client().newCall(req).execute().use { r ->
-                if (!r.isSuccessful && r.code != 201 && r.code != 204)
-                    return false to "HTTP ${r.code}"
+                if (r.isSuccessful || r.code == 201 || r.code == 204) true to "已上传"
+                else false to "HTTP ${r.code}"
             }
-            // ★meta 必须跟主数据一起成功！原来失败只记日志返回成功，
-            //   云端变成「新内容 + 旧时间戳」，另一台设备会把旧数据反推上云覆盖新数据 → 丢数据。
-            val meta = JSONObject().put("updatedAt", updatedAt).put("device", "android").toString()
-            val mr = Request.Builder()
-                .url(cloudUrl(c, META))
-                .header("Authorization", auth(c))
-                .put(meta.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            client().newCall(mr).execute().use { mr ->
-                if (!mr.isSuccessful && mr.code != 201 && mr.code != 204)
-                    return false to "数据已传但时间戳写入失败 HTTP ${mr.code}，请重试（否则另一端可能覆盖新数据）"
-            }
-            true to "已上传"
         } catch (e: Exception) {
             false to (e.message ?: "网络错误")
         }
     }
 
-    /**
-     * ★2026-12-10 退出前强制推送（对齐桌面版 flush_sync）。
-     *
-     * 手机端原来只有 persist() 里的 2 秒防抖 pushJob：改完待办立刻按返回退出时，
-     * delay(2000) 还没到就被系统连进程一起杀掉 → 本地已存、云端还是旧的。
-     * 下次启动虽然能靠时间戳反推回来，但若这期间桌面版改过数据推上云，
-     * 手机本地那次改动就被当成旧数据覆盖，真丢。
-     *
-     * 这里直接从磁盘读最新数据推一次（幂等，重复推无害），不依赖 Compose 协程。
-     * 同步执行，调用方在 onStop 的后台线程里跑并限时等待。
-     */
-    fun flushOnExit(ctx: Context): Pair<Boolean, String> {
-        val c = load(ctx)
-        if (!c.ready) return false to "未配置同步"
-        // 只在本地有改动还没推时才补推：updatedAt（最后一次本地改动）> pushedAt（最后一次成功推送）。
-        // 老 meta 没 pushedAt 时 readPushedAt=0，会推一次补上标记，之后切后台就不白传了。
-        val localAt = TodoStore.readMeta(ctx)
-        val pushedAt = TodoStore.readPushedAt(ctx)
-        if (localAt <= pushedAt) return false to "无未推送改动"
-        return try {
-            val content = TodoStore.serialize(TodoStore.load(ctx))
-            val now = System.currentTimeMillis()
-            val r = upload(ctx, content, now)
-            if (r.first) {
-                // ★推送成功只记 pushedAt，不改 updatedAt —— 后者代表"本地最后改动时间"，
-                //   改了会抹掉"是否还有未推改动"的判断依据。
-                TodoStore.markPushed(ctx, now)
-                true to "退出前已同步"
-            } else r
-        } catch (e: Exception) {
-            false to (e.message ?: "退出同步失败")
+    /** 下载单个文件；404 抛 NotFound，让调用方区分「云端还没有」与「网络错误」。 */
+    private fun getFile(c: Config, name: String): String {
+        val req = Request.Builder()
+            .url(cloudUrl(c, name))
+            .header("Authorization", auth(c))
+            .get()
+            .build()
+        client().newCall(req).execute().use { r ->
+            if (r.isSuccessful) return r.body?.string() ?: ""
+            if (r.code == 404) throw NotFound()
+            throw IllegalStateException("HTTP ${r.code}")
         }
+    }
+
+    /** 上传数据 + 时间戳。meta 必须跟主数据一起成功，否则另一端会反推旧数据覆盖。 */
+    fun upload(ctx: Context, content: String, updatedAt: Long): Pair<Boolean, String> {
+        val c = load(ctx)
+        if (!c.ready) return false to "同步配置不完整"
+        val r = putFile(c, FILE, content)
+        if (!r.first) return r
+        val meta = JSONObject().put("updatedAt", updatedAt).put("device", "android").toString()
+        val mr = putFile(c, META, meta)
+        return if (mr.first) true to "已上传"
+               else false to "数据已传但时间戳写入失败：${mr.second}，请重试（否则另一端可能覆盖新数据）"
     }
 
     /** 下载数据 + 时间戳。云端没 meta 时 updatedAt=0（按旧规则处理）。 */
@@ -187,37 +170,173 @@ object TodoSync {
         val c = load(ctx)
         if (!c.ready) return null to "同步配置不完整"
         return try {
-            val req = Request.Builder()
-                .url(cloudUrl(c, FILE))
-                .header("Authorization", auth(c))
-                .get()
-                .build()
-            client().newCall(req).execute().use { r ->
-                when {
-                    r.isSuccessful -> {
-                        val body = r.body?.string() ?: ""
-                        var ts = 0L
-                        try {
-                            val mr = Request.Builder()
-                                .url(cloudUrl(c, META))
-                                .header("Authorization", auth(c))
-                                .get().build()
-                            client().newCall(mr).execute().use { mr ->
-                                if (mr.isSuccessful) {
-                                    ts = JSONObject(mr.body?.string() ?: "{}").optLong("updatedAt", 0L)
-                                }
-                            }
-                        } catch (t: Throwable) {
-                            android.util.Log.w("TodoSync", "meta 下载失败", t)
-                        }
-                        Pull(body, ts) to "已下载"
-                    }
-                    r.code == 404 -> null to "云端还没有待办文件"
-                    else -> null to "HTTP ${r.code}"
-                }
+            val body = getFile(c, FILE)
+            var ts = 0L
+            try {
+                ts = JSONObject(getFile(c, META)).optLong("updatedAt", 0L)
+            } catch (t: Throwable) {
+                android.util.Log.w("TodoSync", "meta 下载失败", t)
             }
+            Pull(body, ts) to "已下载"
+        } catch (e: NotFound) {
+            null to "云端还没有待办文件"
         } catch (e: Exception) {
             null to (e.message ?: "网络错误")
         }
+    }
+
+    /**
+     * ★2026-12-10 退出前强制推送（对齐桌面版 flush_sync）。
+     * 直接从磁盘读最新数据推一次（幂等，重复推无害），不依赖 Compose 协程。
+     * 分类定义也一并补推（各自独立时间戳）。
+     */
+    fun flushOnExit(ctx: Context): Pair<Boolean, String> {
+        val c = load(ctx)
+        if (!c.ready) return false to "未配置同步"
+        val localAt = TodoStore.readMeta(ctx)
+        val pushedAt = TodoStore.readPushedAt(ctx)
+        var ok = true
+        var msg = "无未推送改动"
+        if (localAt > pushedAt) {
+            val content = TodoStore.serialize(TodoStore.load(ctx))
+            val now = System.currentTimeMillis()
+            val r = upload(ctx, content, now)
+            if (r.first) TodoStore.markPushed(ctx, now)
+            ok = r.first
+            msg = if (r.first) "退出前已同步" else r.second
+        }
+        val cat = flushCategoriesOnExit(ctx)
+        if (!cat.first) {
+            ok = false
+            msg = if (msg == "无未推送改动") cat.second else "$msg；${cat.second}"
+        } else if (cat.second == "退出前已同步分类") {
+            msg = if (msg == "无未推送改动") cat.second else "$msg；${cat.second}"
+        }
+        return ok to msg
+    }
+
+    // ---------- 分类定义（与桌面版 categories.json 同契约） ----------
+
+    fun uploadCategories(ctx: Context, content: String, updatedAt: Long): Pair<Boolean, String> {
+        val c = load(ctx)
+        if (!c.ready) return false to "同步配置不完整"
+        val r = putFile(c, CAT_FILE, content)
+        if (!r.first) return r
+        val meta = JSONObject().put("updatedAt", updatedAt).put("device", "android").toString()
+        val mr = putFile(c, CAT_META, meta)
+        return if (mr.first) true to "已上传"
+               else false to "分类数据已传但时间戳写入失败：${mr.second}，请重试"
+    }
+
+    fun downloadCategories(ctx: Context): Pair<Pull?, String> {
+        val c = load(ctx)
+        if (!c.ready) return null to "同步配置不完整"
+        return try {
+            val body = getFile(c, CAT_FILE)
+            var ts = 0L
+            try {
+                ts = JSONObject(getFile(c, CAT_META)).optLong("updatedAt", 0L)
+            } catch (t: Throwable) {
+                android.util.Log.w("TodoSync", "分类 meta 下载失败", t)
+            }
+            Pull(body, ts) to "已下载"
+        } catch (e: NotFound) {
+            null to MISSING_MSG
+        } catch (e: Exception) {
+            null to (e.message ?: "网络错误")
+        }
+    }
+
+    /** 手动「上传到云端」：强制把本地分类覆盖上云。 */
+    fun forceUploadCategories(ctx: Context): Pair<Boolean, String> {
+        val now = System.currentTimeMillis()
+        val r = uploadCategories(ctx, Categories.serialize(Categories.load(ctx)), now)
+        if (r.first) {
+            Categories.writeMeta(ctx, now)
+            Categories.markPushed(ctx, now)
+        }
+        return r
+    }
+
+    /** 手动「从云端下载」：强制用云端分类覆盖本地。返回 (成功, 提示, 是否变化)。 */
+    fun forceDownloadCategories(ctx: Context): Triple<Boolean, String, Boolean> {
+        val res = downloadCategories(ctx)
+        val remote = res.first ?: return Triple(false, res.second, false)
+        val cats = Categories.parse(remote.content)
+            ?: return Triple(false, "云端分类格式不对", false)
+        val ts = if (remote.updatedAt > 0L) remote.updatedAt else System.currentTimeMillis()
+        val changed = Categories.load(ctx) != cats || Categories.readMeta(ctx) != ts
+        Categories.saveRaw(ctx, cats)
+        Categories.writeMeta(ctx, ts)
+        Categories.markPushed(ctx, ts)
+        return Triple(true, "分类已同步", changed)
+    }
+
+    /** 退出/切后台前补推分类定义（只在本地有未推改动时）。 */
+    fun flushCategoriesOnExit(ctx: Context): Pair<Boolean, String> {
+        val c = load(ctx)
+        if (!c.ready) return false to "未配置同步"
+        val localAt = Categories.readMeta(ctx)
+        val pushedAt = Categories.readPushedAt(ctx)
+        if (localAt <= pushedAt) return false to "无未推送分类改动"
+        // 用 localAt 作为云端时间戳：与桌面 _do_cat_push 一致，避免重新推一次
+        val r = uploadCategories(ctx, Categories.serialize(Categories.load(ctx)), localAt)
+        if (r.first) {
+            Categories.markPushed(ctx, localAt)
+            return true to "退出前已同步分类"
+        }
+        return r
+    }
+
+    /**
+     * 分类定义按「谁新用谁」同步（对齐桌面 app.py _sync_categories_once）。
+     * 返回 (成功, 提示, 本地分类是否变化)。
+     */
+    fun syncCategoriesOnce(ctx: Context, force: Boolean = false): Triple<Boolean, String, Boolean> {
+        val c = load(ctx)
+        if (!c.ready) return Triple(false, "同步配置不完整", false)
+        val local = Categories.load(ctx)
+        val localTs = Categories.readMeta(ctx)
+
+        fun pushLocal(ts: Long): Triple<Boolean, String, Boolean> {
+            if (Categories.readMeta(ctx) > ts) return Triple(true, "分类已是最新", false)
+            val r = uploadCategories(ctx, Categories.serialize(local), ts)
+            if (r.first && Categories.readMeta(ctx) <= ts) {
+                Categories.writeMeta(ctx, ts)
+                Categories.markPushed(ctx, ts)
+            }
+            return Triple(r.first, r.second, false)
+        }
+
+        fun applyCloud(cats: List<CategoryDef>, ts: Long): Triple<Boolean, String, Boolean> {
+            if (Categories.load(ctx) == cats && Categories.readMeta(ctx) == ts)
+                return Triple(true, "分类已是最新", false)
+            Categories.saveRaw(ctx, cats)
+            Categories.writeMeta(ctx, ts)
+            Categories.markPushed(ctx, ts)
+            return Triple(true, "分类已同步", true)
+        }
+
+        val res = downloadCategories(ctx)
+        val remote = res.first
+        if (remote == null) {
+            // 云端还没有分类文件：把本地（默认或已编辑的）推上去，绝不清空本地
+            return if (res.second == MISSING_MSG)
+                pushLocal(if (localTs > 0L) localTs else System.currentTimeMillis())
+            else Triple(false, res.second, false)
+        }
+        val remoteCats = Categories.parse(remote.content)
+            ?: return Triple(false, "云端分类格式不对", false)
+        if (force) return applyCloud(remoteCats,
+            if (remote.updatedAt > 0L) remote.updatedAt else System.currentTimeMillis())
+        if (remote.updatedAt <= 0L) {
+            return if (localTs > 0L) pushLocal(localTs)
+                   else applyCloud(remoteCats, System.currentTimeMillis())
+        }
+        if (remote.updatedAt <= localTs) {
+            return if (localTs > remote.updatedAt) pushLocal(localTs)
+                   else Triple(true, "分类已是最新", false)
+        }
+        return applyCloud(remoteCats, remote.updatedAt)
     }
 }

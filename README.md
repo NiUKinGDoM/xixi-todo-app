@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.5.1**（versionCode 56）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=57 → `1.0.5.2`）
+- 当前版本：**v1.0.5.3**（versionCode 58）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=58 → `1.0.5.3`）
 
 ## 下载与安装
 
@@ -41,7 +41,7 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 |---|---|---|
 | 服务器地址 | 设置 → 云同步 → 服务器地址 | 设置 → 云同步 → 服务器地址 |
 | 账号 / 应用密码 | 同上（密码不是登录密码） | 同上 |
-| 云端文件 | `xixi-todo/todos.json` + `todos.meta.json` | 同一份 |
+| 云端文件 | `xixi-todo/todos.json` + `todos.meta.json`；分类定义 `xixi-todo/categories.json` + `categories.meta.json` | 同一份（各自独立时间戳） |
 
 - 一边改动自动上传（防抖 2 秒），另一边拉取即可看到
 - **从云端下载＝用云端覆盖本地**、**上传到云端＝用本地覆盖云端**、自动同步＝谁新用谁
@@ -116,6 +116,11 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.3
+- **新增**：分类定义纳入 WebDAV 云端同步（`categories.json` + `categories.meta.json`），与待办各自独立时间戳判新旧，双端分类增删改自动互通
+- **优化**：分类改动 2 秒防抖同步、切后台前补推；手动上传/下载一键同步待办与分类；分类格式统一去重与非法色过滤
+- **修复**：分类改名后该分类下待办同步迁移；云端分类更新后卡片分组缓存同步失效；跨零点「今天」基准实时更新；手动下载后阻止分类防抖反推；云端删除待办清理多选幽灵 id；全选判定修正
 
 ### v1.0.5.2
 - **新增**：设置 → 视图 → 分类管理，支持新增/重命名/改色/删除分类，删除后待办归入第一项

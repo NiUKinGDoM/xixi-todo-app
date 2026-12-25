@@ -177,6 +177,7 @@ fun TodoApp(
             todos.clear(); todos.addAll(fresh)
             // 清掉已不存在的选中项，避免多选计数出现幽灵 id
             selectedIds = selectedIds.intersect(freshIds)
+            categories = Categories.load(ctx)
         }
     }
 
@@ -259,6 +260,8 @@ fun TodoApp(
 
     // 串行写：快速连点以前会多个协程同时 rename 同一个 tmp 文件，丢改动（saveMutex 见上方声明）
     var pushJob by remember { mutableStateOf<Job?>(null) }
+    // 分类定义独立防抖推送：不与待办 pushJob 互相取消
+    var categoryPushJob by remember { mutableStateOf<Job?>(null) }
 
     fun persist() {
         val snapshot = todos.toList()
@@ -309,6 +312,21 @@ fun TodoApp(
         }
     }
 
+    /** 分类定义改动后防抖 2 秒同步到云端；与 todos.json 各自时间戳、互不覆盖。 */
+    fun persistCategories() {
+        categoryPushJob?.cancel()
+        scope.launch {
+            val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
+            if (!cfg.ready) return@launch
+            categoryPushJob = launch {
+                delay(2000)
+                val r = withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
+                if (!r.first) AppToast.show("分类云同步失败：${r.second}")
+                else if (r.third) withContext(Dispatchers.Main) { categories = Categories.load(ctx) }
+            }
+        }
+    }
+
     /** 勾选完成 / 重复任务滚到下一次（卡片视图与原界面共用） */
     fun toggleDone(todo: Todo) {
         val i = todos.indexOfFirst { it.id == todo.id }
@@ -334,6 +352,9 @@ fun TodoApp(
     LaunchedEffect(Unit) {
         val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
         if (cfg.ready) {
+            // 分类定义独立同步：谁新用谁，先落地再决定待办用哪份
+            val catRes = withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
+            if (catRes.third) withContext(Dispatchers.Main) { categories = Categories.load(ctx) }
             val pull = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
             val remote = pull.first
             if (remote != null) {
@@ -421,8 +442,10 @@ fun TodoApp(
                 val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
                 if (!cfg.ready) continue
                 if (pushJob?.isActive == true) continue
-                // 正在添加/编辑时不覆盖内存：弹窗用自己的状态，覆盖后保存会找不到那条而静默丢改动
-                if (editing != null || showAdd) continue
+                // 正在添加/编辑/改分类时不覆盖内存：弹窗用自己的状态，覆盖后保存会静默丢改动
+                if (editing != null || showAdd || showCategoryManager) continue
+                val catRes = withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
+                if (catRes.third) withContext(Dispatchers.Main) { categories = Categories.load(ctx) }
                 val pull = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
                 val remote = pull.first ?: continue
                 if (remote.updatedAt <= 0L) continue
@@ -446,6 +469,8 @@ fun TodoApp(
                 if (applied.first) {
                     withContext(Dispatchers.Main) {
                         todos.clear(); todos.addAll(parsed)
+                        // 云端删掉的待办不能留在多选计数里（与 refreshData 同一条规矩）
+                        selectedIds = selectedIds.intersect(parsed.map { it.id }.toSet())
                     }
                     android.util.Log.i("TodoApp", "轮询同步：已从云端更新 ${parsed.size} 条" +
                         if (applied.second) "（已备份）" else "")
@@ -701,8 +726,9 @@ fun TodoApp(
                                 cardViewOn -> todos.filter { !it.done }
                                 else -> visible
                             }
-                            selectedIds = if (selectedIds.size == scopeList.size) emptySet()
-                                          else scopeList.map { it.id }.toSet()
+                            val scopeIds = scopeList.map { it.id }.toSet()
+                            selectedIds = if (scopeIds.isNotEmpty() && selectedIds.containsAll(scopeIds))
+                                emptySet() else scopeIds
                         },
                         onDone = {
                             // ★与单条勾选一致：重复任务要滚到下个周期，不能永久标完成
@@ -894,7 +920,11 @@ fun TodoApp(
                 //   否则 2 秒后它把下载前的旧快照推上云，把刚下载的新数据冲掉。
                 pushJob?.cancel()
                 pushJob = null
+                // 分类防抖推送也必须取消：否则手动下载后 2 秒会把旧分类反推上云
+                categoryPushJob?.cancel()
+                categoryPushJob = null
                 todos.clear(); todos.addAll(list)
+                categories = Categories.load(ctx)
                 scope.launch(Dispatchers.IO) {
                     TodoStore.writeMeta(ctx, updatedAt)
                     // ★2026-12-11：手动下载后必须 markPushed，否则 updatedAt>pushedAt，
@@ -947,23 +977,35 @@ fun TodoApp(
             },
             onCategoryOn = { categoryOn = it },
             categories = categories,
-            onOpenCategories = { showCategoryManager = true }
+            onOpenCategories = { showCategoryManager = true },
+            onCategoriesSynced = { categories = Categories.load(ctx) }
         )
     }
     if (showCategoryManager) {
         CategoryManagerDialog(
             categories = categories,
-            onSave = { next ->
+            onSave = { next, old ->
                 categories = next
                 Categories.save(ctx, next)
-                val valid = next.map { it.name }.toSet()
-                // 删除的分类下待办归入第一项（category 置空，显示时落到收集箱）
+                // 分类改名时把该分类下待办的 category 一起迁移，否则改名后待办会掉回收集箱
+                val oldNames = old.map { it.name }.toSet()
+                val nextNames = next.map { it.name }.toSet()
+                val removed = oldNames - nextNames
+                val added = nextNames - oldNames
+                val rename = if (removed.size == 1 && added.size == 1)
+                    mapOf(removed.first() to added.first()) else emptyMap()
+                val valid = nextNames
                 for (i in todos.indices) {
-                    if (todos[i].category.isNotBlank() && todos[i].category !in valid) {
-                        todos[i] = todos[i].copy(category = "")
+                    val cur = todos[i].category
+                    if (cur.isBlank()) continue
+                    val migrated = rename[cur] ?: cur
+                    if (migrated != cur || migrated !in valid) {
+                        // 删除的分类下待办归入第一项（category 置空，显示时落到首分类）
+                        todos[i] = todos[i].copy(category = if (migrated in valid) migrated else "")
                     }
                 }
                 persist()
+                persistCategories()
                 AppToast.show("分类已保存")
             },
             onDismiss = { showCategoryManager = false }

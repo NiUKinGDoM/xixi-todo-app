@@ -97,7 +97,10 @@ fun AddDialog(
     var repeat by remember { mutableStateOf("none") }
     var note by remember { mutableStateOf("") }
     var category by remember {
-        mutableStateOf(if (initialCategory.isNotBlank()) initialCategory else categories.first().name)
+        mutableStateOf(
+            if (categories.any { it.name == initialCategory }) initialCategory
+            else categories.first().name
+        )
     }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
@@ -425,7 +428,8 @@ fun SettingsDialog(
     onCardView: (Boolean) -> Unit = {},
     onCategoryOn: (Boolean) -> Unit = {},
     categories: List<CategoryDef> = Categories.DEFAULT,
-    onOpenCategories: () -> Unit = {}
+    onOpenCategories: () -> Unit = {},
+    onCategoriesSynced: () -> Unit = {}
 ) {
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
@@ -518,7 +522,7 @@ fun SettingsDialog(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "密码用 Android Keystore 加密保存。云端文件 xixi-todo/todos.json，与电脑版同名。",
+                "密码用 Android Keystore 加密保存。云端文件 xixi-todo/todos.json 与 categories.json，与电脑版同名。",
                 color = InkMuted, fontSize = Type.TINY
             )
             Spacer(Modifier.height(10.dp))
@@ -534,6 +538,8 @@ fun SettingsDialog(
                             //   与 App 启动同步同一套判定：本地新→不覆盖；云端新→备份后覆盖；相等→跳过。
                             if (cfg.ready) {
                                 syncStatus = "正在连接云端…"
+                                withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
+                                withContext(Dispatchers.Main) { onCategoriesSynced() }
                                 val r = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
                                 val pull = r.first
                                 if (pull == null) {
@@ -640,13 +646,18 @@ fun SettingsDialog(
                             val r = withContext(Dispatchers.IO) {
                                 TodoSync.save(ctx, cfg)
                                 val content = TodoStore.serialize(TodoStore.load(ctx))
-                                TodoSync.upload(ctx, content, now)
+                                val main = TodoSync.upload(ctx, content, now)
+                                val cats = TodoSync.forceUploadCategories(ctx)
+                                if (main.first && !cats.first)
+                                    false to "待办已传，分类上传失败：${cats.second}"
+                                else main
                             }
                             // 上传成功才写本地 meta（对齐桌面 _do_push）
                             if (r.first) withContext(Dispatchers.IO) {
                                 TodoStore.writeMeta(ctx, now)
                                 TodoStore.markPushed(ctx, now)
                             }
+                            withContext(Dispatchers.Main) { onCategoriesSynced() }
                             syncFailed = !r.first
                             syncStatus = if (r.first) {
                                 val d = java.util.Date(now)
@@ -683,6 +694,8 @@ fun SettingsDialog(
                                 busy = false
                                 return@launch
                             }
+                            val catRes = withContext(Dispatchers.IO) { TodoSync.forceDownloadCategories(ctx) }
+                            withContext(Dispatchers.Main) { onCategoriesSynced() }
                             // ★手动点「从云端下载」= 强制云端覆盖本地，不做时间戳反推，
                             //   与桌面版 sync_pull('1') 语义一致。时间戳判定只用于自动同步。
                             val result = withContext(Dispatchers.IO) {
@@ -698,8 +711,8 @@ fun SettingsDialog(
                                     else "已从云端同步 ${list.size} 条" +
                                         (if (backup.isNotBlank()) "（已备份）" else ""))
                             }
-                            syncFailed = result.second <= 0L
-                            syncStatus = result.third
+                            syncFailed = result.second <= 0L || !catRes.first
+                            syncStatus = result.third + (if (catRes.first) "" else "（分类下载失败：${catRes.second}）")
                             AppToast.show(result.third)
                             onSynced(result.first, result.second)  // 刷新内存，不用重启
                             busy = false
@@ -1201,7 +1214,7 @@ fun ChangelogDialog(onDismiss: () -> Unit) {
 @Composable
 fun CategoryManagerDialog(
     categories: List<CategoryDef>,
-    onSave: (List<CategoryDef>) -> Unit,
+    onSave: (List<CategoryDef>, List<CategoryDef>) -> Unit,
     onDismiss: () -> Unit
 ) {
     var list by remember { mutableStateOf(categories) }
@@ -1331,7 +1344,7 @@ fun CategoryManagerDialog(
             GlassButton("＋ 新增分类", onClick = { openAdd() })
             Spacer(Modifier.height(8.dp))
             GlassButton("完成", primary = true, onClick = {
-                onSave(list)
+                onSave(list, categories)
                 onDismiss()
             })
             Spacer(Modifier.height(8.dp))

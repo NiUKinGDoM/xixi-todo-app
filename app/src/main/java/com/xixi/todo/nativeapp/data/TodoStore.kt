@@ -81,7 +81,7 @@ data class Todo(
                 doneAt = if (o.has("doneAt") && !o.isNull("doneAt")) o.optLong("doneAt") else null,
                 doneCount = o.optInt("doneCount", 0).coerceAtLeast(0),
                 lastDoneAt = if (o.has("lastDoneAt") && !o.isNull("lastDoneAt")) o.optLong("lastDoneAt") else null,
-                category = o.optString("category", "").trim().take(24)
+                category = o.optString("category", "").trim().take(12)
             )
         }
 
