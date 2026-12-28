@@ -116,17 +116,16 @@ fun MiuixGlassBottomBar(
 ) {
     val backdrop = LocalMiuixContentBackdrop.current
     val density = LocalDensity.current
+    val hapticView = androidx.compose.ui.platform.LocalView.current
     val scope = rememberCoroutineScope()
     val onSelectUpdated by rememberUpdatedState(onSelect)
 
     // prism_ui：_barHeight 62 / _barPadding 4 / _edgeMargin 21
     val barHeight = 62.dp
     val pad = 4.dp
-    val barShape = RoundedCornerShape(31.dp)   // 底栏 62dp 高，半径 = 高/2（真胶囊）
-    val pillShape = RoundedCornerShape(27.dp)  // 指示器 54dp 高，半径 = 高/2
-    val containerColor = if (dark) Color(0xFF302B2D).copy(alpha = 0.23f)
-                         else Color(0xFFF4F4F4).copy(alpha = 0.25f)
-    val pillSaturation = 1.25f  // 轻微饱和度提升
+    val pillShape = CircleShape
+    val containerColor = if (dark) Color(0xFF302B2D).copy(alpha = 0.34f)
+                         else Color(0xFFF4F4F4).copy(alpha = 0.36f)
 
     val tabsBackdrop = if (isRuntimeShaderSupported()) rememberLayerBackdrop() else null
     val combinedBackdrop = if (tabsBackdrop != null && backdrop != null)
@@ -150,8 +149,8 @@ fun MiuixGlassBottomBar(
     var focusIndex by remember { mutableIntStateOf(idx) }
     val lastIndex = keys.lastIndex
 
-    // 手势 lambda 存活期可能跨重组/视图切换，读外部 State 必须走 rememberUpdatedState，
-    // 否则会拿着旧格宽/旧总宽度算 indexAt 与 canDrag（卡片视图 3 格尤其容易失效）
+    // 手势回调存活期跨重组，读外部 State 必须取最新值，
+    // 否则卡片视图（3 格）会拿着普通视图（4 格）的旧格宽算位置
     val liveTabWidthPx = rememberUpdatedState(tabWidthPx)
     val liveTotalWidthPx = rememberUpdatedState(totalWidthPx)
     val liveCurrentIndex = rememberUpdatedState(currentIndex)
@@ -167,6 +166,8 @@ fun MiuixGlassBottomBar(
     }
 
     val dampedDrag = remember(scope, keys, density, backdrop) {
+        // 拖动经过的格子：每跨过一格给一次轻触觉反馈（尊重「震动反馈」开关）
+        var lastHapticIndex = idx
         DampedDragAnimation(
             animationScope = scope,
             initialValue = idx.toFloat(),
@@ -180,7 +181,8 @@ fun MiuixGlassBottomBar(
                 val start = indexAt(position.x)
                 updateValue(start.toFloat())
                 focusIndex = start
-                SafeTap.tap(null)
+                lastHapticIndex = start
+                SafeTap.tap(hapticView)
             },
             onDragStopped = {
                 val targetIndex = targetValue.roundToInt().coerceIn(0, lastIndex)
@@ -195,22 +197,28 @@ fun MiuixGlassBottomBar(
             onDrag = { _, dragAmount ->
                 val w = liveTabWidthPx.value
                 if (w > 0f && dragAmount.x != 0f) {
-                    updateValue((targetValue + dragAmount.x / w)
-                        .fastCoerceIn(0f, lastIndex.toFloat()))
-                    val fi = targetValue.roundToInt().coerceIn(0, lastIndex)
+                    val next = (targetValue + dragAmount.x / w)
+                        .fastCoerceIn(0f, lastIndex.toFloat())
+                    updateValue(next)
+                    // 用手指实时目标格算焦点与震动点，不用滞后的 targetValue
+                    val fi = next.roundToInt().coerceIn(0, lastIndex)
                     if (fi != liveFocusIndex.value) focusIndex = fi
+                    if (fi != lastHapticIndex) {
+                        lastHapticIndex = fi
+                        SafeTap.tap(hapticView)
+                    }
                     scope.launch { offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x) }
                 }
             }
         )
     }
 
-    // 点按 tab / 切换视图：胶囊直接弹簧滑到目标格（不先 press 鼓起），
-    // 高亮与胶囊同步移动，不瞬间跳变
     LaunchedEffect(idx, keys) {
-        currentIndex = idx
-        focusIndex = idx
-        if (dampedDrag.value != idx.toFloat()) dampedDrag.updateValue(idx.toFloat())
+        if (currentIndex != idx || dampedDrag.value != idx.toFloat()) {
+            currentIndex = idx
+            focusIndex = idx
+            dampedDrag.animateToValue(idx.toFloat())
+        }
     }
 
     val highlight = if (isRuntimeShaderSupported()) {
@@ -230,18 +238,19 @@ fun MiuixGlassBottomBar(
         // 悬浮添加钮
         Box(
             Modifier.align(Alignment.TopEnd).offset(y = (-62).dp).zIndex(2f).size(52.dp)
-                .dropShadow(barShape, Shadow(
+                .dropShadow(pillShape, Shadow(
                     radius = 16.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 6.dp),
                     color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
                 .then(
                     if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
                         backdrop = backdrop, shape = { pillShape },
                         effects = {
-                            blur(14.dp.toPx(), 14.dp.toPx())
-                            vibrancy(pillSaturation)
+                            vibrancy()
+                            blur(4.dp.toPx(), 4.dp.toPx())
+                            lens(refractionHeight = 24.dp.toPx(), refractionAmount = 24.dp.toPx())
                         },
                         onDrawSurface = { drawRect(containerColor) }
-                    ) else Modifier.background(containerColor, barShape)
+                    ) else Modifier.background(containerColor, pillShape)
                 )
                 .safeClickableAdd(onAdd),
             contentAlignment = Alignment.Center
@@ -251,122 +260,6 @@ fun MiuixGlassBottomBar(
                 modifier = Modifier.size(26.dp))
         }
 
-        // ① 底栏半透明毛玻璃背景（实时模糊 + 轻微增艳 + 顶部高光描边 + 双层柔和阴影）
-        Box(
-            Modifier.fillMaxWidth()
-                .graphicsLayer { translationX = panelOffset }
-                // prism_ui dockShadows：24dp@(0,8) + 3dp@(0,1)
-                .dropShadow(barShape, Shadow(
-                    radius = 24.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
-                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
-                .dropShadow(barShape, Shadow(
-                    radius = 3.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 1.dp),
-                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
-                .then(
-                    if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { barShape },
-                        effects = {
-                            // lens 与 blur 不能同链（会覆盖 blur 使模糊失效），
-                            // 边缘折射只放在长按透镜那层单独跑
-                            blur(14.dp.toPx(), 14.dp.toPx())
-                            vibrancy(pillSaturation)
-                        },
-                        onDrawSurface = { drawRect(containerColor) },
-                        onDrawFront = {
-                            drawEdgeStroke(shape = barShape, stroke = pillSpecular, alpha = 0.35f)
-                        }
-                    ) else Modifier.background(containerColor, barShape)
-                )
-                .height(barHeight)
-        )
-
-        // alpha(0) 图标镜像层：只供 tabsBackdrop 录制，供透镜边缘折射旁边按钮
-        if (tabsBackdrop != null && backdrop != null) {
-            CompositionLocalProvider(
-                LocalTabScale provides { lerp(1f, 1.16f, dampedDrag.pressProgress) }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clearAndSetSemantics {}
-                        .alpha(0f)
-                        .layerBackdrop(tabsBackdrop)
-                        .graphicsLayer { translationX = panelOffset }
-                        .then(if (highlight != null) highlight.modifier else Modifier)
-                        .height(barHeight)
-                        .padding(pad),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    keys.forEachIndexed { i, key ->
-                        Column(
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            TodoIcon(icons[i], labels[i], tint = AccentIndigo,
-                                modifier = Modifier.size(28.dp))
-                            androidx.compose.material3.Text(labels[i], color = AccentIndigo,
-                                fontSize = Type.TINY, maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-        }
-
-        // ③ 平时浅色半透明填充 + ④ 长按玻璃透镜（共用外层缩放，全程同一枚真胶囊）
-        if (tabWidthPx > 0f && combinedBackdrop != null) {
-            val tabWidth = with(density) { tabWidthPx.toDp() }
-            val indicatorBase = Modifier
-                .padding(horizontal = pad)
-                .graphicsLayer {
-                    translationX = dampedDrag.value * tabWidthPx + panelOffset
-                    scaleX = dampedDrag.scaleX
-                    scaleY = dampedDrag.scaleY
-                    val velocity = dampedDrag.velocity / 10f
-                    scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                    scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                }
-                .height(barHeight - pad * 2)
-                .width(tabWidth)
-
-            Box(indicatorBase
-                .graphicsLayer { alpha = 1f - dampedDrag.pressProgress }
-                .clip(pillShape)
-                .background(Color.White.copy(alpha = if (dark) 0.12f else 0.26f)))
-
-            Box(indicatorBase
-                .graphicsLayer { alpha = dampedDrag.pressProgress }
-                .drawBackdrop(
-                    backdrop = combinedBackdrop,
-                    shape = { pillShape },
-                    effects = {
-                        val progress = dampedDrag.pressProgress
-                        // 长按玻璃透镜：边缘折射 + 亮边高光，收轻位移避免图标拉丝
-                        lens(
-                            refractionHeight = 11.2.dp.toPx() * progress,
-                            refractionAmount = 7.dp.toPx() * progress,
-                            depthEffect = true,
-                            chromaticAberration = if (progress > 0.1f) 0.10f * progress else 0f
-                        )
-                    },
-                    onDrawSurface = {
-                        drawRect(Color.Black.copy(alpha = 0.045f * dampedDrag.pressProgress))
-                    },
-                    onDrawFront = {
-                        drawEdgeStroke(
-                            shape = pillShape, stroke = pillSpecular,
-                            alpha = dampedDrag.pressProgress
-                        )
-                    }
-                )
-                .innerShadow(shape = pillShape) {
-                    InnerShadow(
-                        radius = 8.dp * dampedDrag.pressProgress,
-                        color = Color.Black.copy(alpha = 0.15f),
-                        alpha = dampedDrag.pressProgress,
-                    )
-                })
-        }
         Row(
             modifier = Modifier
                 .onSizeChanged { size ->
@@ -375,6 +268,28 @@ fun MiuixGlassBottomBar(
                         .coerceAtLeast(0f)
                 }
                 .graphicsLayer { translationX = panelOffset }
+                // prism_ui dockShadows：24dp@(0,8) + 3dp@(0,1)
+                .dropShadow(pillShape, Shadow(
+                    radius = 24.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
+                .dropShadow(pillShape, Shadow(
+                    radius = 3.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 1.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
+                .then(
+                    if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { pillShape },
+                        effects = {
+                            vibrancy()
+                            blur(4.dp.toPx(), 4.dp.toPx())
+                            lens(refractionHeight = 20.dp.toPx(), refractionAmount = 20.dp.toPx())
+                        },
+                        onDrawSurface = { drawRect(containerColor) },
+                        onDrawFront = {
+                            drawEdgeStroke(shape = pillShape, stroke = pillSpecular, alpha = 0.75f)
+                        }
+                    ) else Modifier.background(containerColor, pillShape)
+                )
                 .then(if (highlight != null) highlight.modifier.then(highlight.gestureModifier) else Modifier)
                 .then(dampedDrag.modifier)
                 .height(barHeight)
@@ -408,6 +323,105 @@ fun MiuixGlassBottomBar(
                     }
                 }
             }
+        }
+
+        // alpha(0) 图标镜像层：只供 tabsBackdrop 录制，供透镜边缘折射旁边按钮
+        if (tabsBackdrop != null && backdrop != null) {
+            CompositionLocalProvider(
+                LocalTabScale provides { lerp(1f, 1.16f, dampedDrag.pressProgress) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clearAndSetSemantics {}
+                        .alpha(0f)
+                        .layerBackdrop(tabsBackdrop)
+                        .graphicsLayer { translationX = panelOffset }
+                        .drawBackdrop(
+                            backdrop = backdrop, shape = { pillShape },
+                            effects = {
+                                vibrancy()
+                                blur(4.dp.toPx(), 4.dp.toPx())
+                            },
+                            onDrawSurface = { drawRect(containerColor) }
+                        )
+                        .then(if (highlight != null) highlight.modifier else Modifier)
+                        .height(barHeight)
+                        .padding(pad),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    keys.forEachIndexed { i, key ->
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            TodoIcon(icons[i], labels[i], tint = AccentIndigo,
+                                modifier = Modifier.size(28.dp))
+                            androidx.compose.material3.Text(labels[i], color = AccentIndigo,
+                                fontSize = Type.TINY, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 选中胶囊指示器：平时浅色半透明填充，长按用 Miuix lens() 变玻璃透镜
+        if (tabWidthPx > 0f && combinedBackdrop != null) {
+            val tabWidth = with(density) { tabWidthPx.toDp() }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = pad)
+                    .graphicsLayer {
+                        val progressOffset = dampedDrag.value * tabWidthPx
+                        translationX = progressOffset + panelOffset
+                    }
+                    .drawBackdrop(
+                        backdrop = combinedBackdrop,
+                        shape = { pillShape },
+                        effects = {
+                            val progress = dampedDrag.pressProgress
+                            // FlSpeak lensContent：refraction 14 / bevel 11.2 / dispersion 3.6
+                            lens(
+                                refractionHeight = 11.2.dp.toPx() * progress,
+                                refractionAmount = 14.dp.toPx() * progress,
+                                depthEffect = true,
+                                chromaticAberration = if (progress > 0.1f) 0.5f * progress else 0f
+                            )
+                        },
+                        layerBlock = {
+                            scaleX = dampedDrag.scaleX
+                            scaleY = dampedDrag.scaleY
+                            val velocity = dampedDrag.velocity / 10f
+                            scaleX /= 1f - (velocity * 0.75f).fastCoerceIn(-0.2f, 0.2f)
+                            scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
+                        },
+                        onDrawSurface = {
+                            val progress = dampedDrag.pressProgress
+                            // prism_ui：平时浅色半透明填充；长按时淡出变透明玻璃透镜
+                            // 另加 endShade=0.045 让透镜边缘压暗出立体感
+                            drawRect(
+                                color = Color.White.copy(alpha = if (dark) 0.12f else 0.26f),
+                                alpha = 1f - progress
+                            )
+                            drawRect(Color.Black.copy(alpha = 0.045f * progress))
+                        },
+                        onDrawFront = {
+                            drawEdgeStroke(
+                                shape = pillShape, stroke = pillSpecular,
+                                alpha = dampedDrag.pressProgress
+                            )
+                        }
+                    )
+                    .innerShadow(shape = pillShape) {
+                        InnerShadow(
+                            radius = 8.dp * dampedDrag.pressProgress,
+                            color = Color.Black.copy(alpha = 0.15f),
+                            alpha = dampedDrag.pressProgress,
+                        )
+                    }
+                    .height(barHeight - pad * 2)
+                    .width(tabWidth),
+            )
         }
     }
 }

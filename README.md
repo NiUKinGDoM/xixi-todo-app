@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.5.6**（versionCode 61）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=61 → `1.0.5.6`）
+- 当前版本：**v1.0.5.7**（versionCode 62）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=62 → `1.0.5.7`）
 
 ## 下载与安装
 
@@ -116,6 +116,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.7
+- **修复**：卡片视图底栏失效（`pointerInput(this)` + `rememberUpdatedState` + 切换视图同步胶囊位置）；底栏滑动震动失效（`SafeTap.appContext` 注入 + 底栏传 `LocalView`，长按生效与过格均触发轻触觉反馈，受「震动反馈」开关控制）；拖动高亮与震动点滞后一格（改用手指实时目标格）
+- **说明**：底栏视觉定型为 v1.0.5.5 认可的液态玻璃样式，卡片视图与普通视图共用同一底栏
 
 ### v1.0.5.6
 - **修复**：卡片视图底栏失效（`pointerInput(Unit)` 导致切换 4 格→3 格后手势仍绑在旧实例，改 `pointerInput(this)` + `rememberUpdatedState`）；底栏模糊一半、背后文字压在图标上（`lens` 与 `blur` 同链冲突，拆开）；长按图标被折射拉歪与双影（背景与图标分层，图标只画一份）；按压先方后椭圆（改用明确胶囊圆角 31dp/27dp + 统一外层缩放）；透镜黑字重影、焦点滞后一格

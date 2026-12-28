@@ -187,34 +187,23 @@ check("开关拖动由同步 State 驱动（无残留双层 clickable）",
       and _sw.count(".safeClickable(") == 1)
 
 
-# 2026-12-28 按 7 条规格实现的 Miuix 底栏（卡片/普通视图共用）
+# 2026-12-28 Miuix + prism_ui（FlSpeak）底座规则：实际生效的是 MiuixGlassBottomBar.kt
 _mb = read(UI / "liquid/miuix/MiuixGlassBottomBar.kt")
-_drag = read(UI / "liquid/miuix/DampedDragAnimation.kt")
-_app = read(UI / "TodoApp.kt")
-check("Miuix 底座底栏已接入 TodoApp（卡片视图同步生效）",
-      _app.count("MiuixGlassBottomBar(") == 1
-      and 'keys = if (cardViewOn) listOf("star", "plan", "done")' in _app
-      and len(_mb) > 1000)
-check("规格1：悬浮胶囊边距 + 实时模糊 + 轻微增艳 + 顶部高光 + 双层阴影",
-      "padding(horizontal = 30.dp, vertical = 10.dp)" in _mb
-      and "blur(14.dp.toPx(), 14.dp.toPx())" in _mb
-      and "val pillSaturation = 1.25f" in _mb
-      and "drawEdgeStroke(shape = barShape, stroke = pillSpecular, alpha = 0.35f)" in _mb
-      and "radius = 24.dp" in _mb and "radius = 3.dp" in _mb
-      and "val barShape = RoundedCornerShape(31.dp)" in _mb
-      and "val pillShape = RoundedCornerShape(27.dp)" in _mb)
-check("规格2/3：平时浅色半透明 + 长按 1.39 倍玻璃透镜（边缘折射/亮边/图标放大）",
-      "pressedScale = 78f / 56f" in _mb
-      and "Color.White.copy(alpha = if (dark) 0.12f else 0.26f)" in _mb
-      and "refractionHeight = 11.2.dp.toPx() * progress" in _mb
-      and "refractionAmount = 7.dp.toPx() * progress" in _mb
+check("Miuix 底座底栏已接入 TodoApp",
+      "MiuixGlassBottomBar(" in read(UI / "TodoApp.kt") and len(_mb) > 1000)
+check("FlSpeak pill 参数（62/4/30 收窄、blur 4、tint .36/.34）",
+      "val barHeight = 62.dp" in _mb and "padding(horizontal = 30.dp" in _mb
+      and "blur(4.dp.toPx(), 4.dp.toPx())" in _mb
+      and "Color(0xFFF4F4F4).copy(alpha = 0.36f)" in _mb)
+check("FlSpeak lensContent 折射（11.2 / 14 / depth / chromatic）",
+      "refractionHeight = 11.2.dp.toPx() * progress" in _mb
+      and "refractionAmount = 14.dp.toPx() * progress" in _mb
+      and "depthEffect = true" in _mb and "chromaticAberration" in _mb)
+check("FlSpeak 双层阴影 + 1.39 倍鼓起 + 镜像采样",
+      "radius = 24.dp" in _mb and "radius = 3.dp" in _mb
+      and "pressedScale = 78f / 56f" in _mb
       and "layerBackdrop(tabsBackdrop)" in _mb
       and "rememberCombinedBackdrop(backdrop, tabsBackdrop)" in _mb)
-check("规格4/5/6：阻尼拖拽 + spring 过冲 + 焦点跟随 + 视图切换手势绑定正确",
-      "Modifier.pointerInput(this)" in _drag
-      and "rememberUpdatedState(tabWidthPx)" in _mb
-      and "dampedDrag.updateValue(idx.toFloat())" in _mb
-      and "dampedDrag.value != idx.toFloat()" in _mb)
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

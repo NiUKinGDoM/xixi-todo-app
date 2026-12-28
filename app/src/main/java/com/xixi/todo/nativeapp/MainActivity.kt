@@ -109,6 +109,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         LiquidGlass.init(this)
+        // ★注入全局 Context：SafeTap.tap(null) 的震动与 SafeTap.run 的异常兜底提示
+        //   依赖它，之前从未赋值 ⇒ 底栏长按/过格震动与异常提示全部静默失效
+        com.xixi.todo.nativeapp.ui.SafeTap.appContext = applicationContext
         com.xixi.todo.nativeapp.data.ReminderScheduler.ensureChannel(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !com.xixi.todo.nativeapp.data.ReminderScheduler.hasPermission(this)

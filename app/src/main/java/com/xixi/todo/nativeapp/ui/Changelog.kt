@@ -11,6 +11,13 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.5.7", "2026-12-28",
+            fixed = listOf(
+                "卡片视图底栏失效：pointerInput(Unit) 使 4 格切 3 格后手势仍绑在旧动画实例，改为 pointerInput(this) 绑定实例并用 rememberUpdatedState 读最新格宽与状态，切换视图后同步胶囊位置",
+                "底栏滑动震动失效：SafeTap.appContext 从未注入，SafeTap.tap(null) 静默不震且异常兜底提示弹不出；现于 MainActivity 注入全局 Context，底栏直接传 LocalView，长按生效与每跨过一格均触发轻触觉反馈（受「震动反馈」开关控制）",
+                "拖动高亮与震动点滞后一格：改用手指实时目标格计算，不再读滞后的 targetValue"),
+            optimized = listOf(
+                "底栏视觉定型为 v1.0.5.5 认可的液态玻璃样式，卡片视图与普通视图共用同一底栏")),
         VersionNote("v1.0.5.6", "2026-12-28",
             fixed = listOf(
                 "卡片视图底栏失效：pointerInput(Unit) 使切换 4 格→3 格后手势仍绑在旧动画实例，改为 pointerInput(this) 绑定实例并用 rememberUpdatedState 读最新格宽与状态",

@@ -67,9 +67,8 @@ internal class DampedDragAnimation(
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
 
-    // ★key 必须是实例本身：切换卡片视图/普通视图时 DampedDragAnimation 会重建，
-    //   若仍用 Unit，pointerInput 协程不会重启，手势继续绑在旧实例（旧 valueRange/格宽）上，
-    //   表现就是「卡片视图底栏失效：高亮会变但胶囊不动、长按拖不动」。
+    // key 用实例本身：切换卡片视图/普通视图时实例重建，手势协程必须重新绑定，
+    // 否则仍操作旧实例（旧 valueRange/格宽）⇒ 卡片视图底栏失效
     val modifier: Modifier = Modifier.pointerInput(this) {
         inspectDragGestures(
             onDragStart = { down ->
