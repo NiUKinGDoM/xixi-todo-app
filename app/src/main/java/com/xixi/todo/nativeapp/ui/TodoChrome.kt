@@ -73,6 +73,7 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.graphics.Brush
@@ -296,17 +297,23 @@ private fun topFeatherBrush(solidFraction: Float, color: Color, peak: Float = 1f
     return Brush.verticalGradient(colorStops = list.toTypedArray())
 }
 
+// prism_ui NavigationDock 弹簧（换算为 Compose spring：dampingRatio, stiffness）
+private val PressSpring = spring<Float>(0.593f, 311f)   // _pressSpring: stiffness 311, ratio .593
+private val TravelSpring = spring<Float>(0.65f, 240f)   // _travelSpring: 400ms, bounce .15
+private val SettleSpring = spring<Float>(0.45f, 180f)   // _settleSpring: 500ms, bounce .32
+private val JellySpring = spring<Float>(0.4f, 100f)     // _jellySpring: stiffness 100, ratio .4
+
 /**
  * iOS 26 Liquid Glass 指示器形变：
- *   长按鼓起到官方 LiquidBottomTabs 的 pressedScale = 78/56 ≈ 1.39：
- *   56dp 胶囊长到 ~78dp，上下各超出 64dp 底栏约 7dp —— 透镜必须浮出底栏框，
- *   缩在框里就没有「玻璃透镜被捏起来」的手感。
+ *   长按鼓起到 1.39 倍（54dp→75dp，上下各超出 62dp 底栏约 6.5dp），
+ *   填充变透明成玻璃透镜，边缘折射 + 亮边高光；
  *   拖动速度越快横向拉伸越明显（液态形变），纵向轻微收窄。
  */
 private fun pillScale(velocity: Float, lens: Float): Pair<Float, Float> {
     val base = 1f + 0.39f * lens.coerceIn(0f, 1f)
-    val stretch = (velocity * 0.12f).coerceIn(-0.22f, 0.22f)
-    val squash = (velocity * 0.05f).coerceIn(-0.10f, 0.10f)
+    // prism_ui：_jellyStretch=0.2、_jellySquash=0.15
+    val stretch = (velocity * 0.20f).coerceIn(-0.20f, 0.20f)
+    val squash = (velocity * 0.15f).coerceIn(-0.15f, 0.15f)
     return (base / (1f - stretch)) to (base * (1f - squash))
 }
 
@@ -345,12 +352,13 @@ private fun RowScope.TabsItems(
             highlighted -> AccentIndigo
             else -> Ink
         }
-        // ★灵动：选中时图标弹一下+上浮（低阻尼 spring 回弹），同徒步小记
+        // ★灵动：选中/长按拖过的格子图标弹一下+上浮；lens 进度直接让下方图标轻微放大
+        //   （原来只绑 active，长按拖到新 tab 时新格图标不会跟着放大）
         val iconScale by animateFloatAsState(
-            targetValue = if (active) 1.18f + 0.10f * lens else 1f,
+            targetValue = if (highlighted) 1.18f + 0.22f * lens else 1f,
             animationSpec = spring(0.45f, 780f), label = "tabIcon$i")
         val lift by animateFloatAsState(
-            targetValue = if (active) -1.5f else 0f,
+            targetValue = if (highlighted) -1.5f else 0f,
             animationSpec = spring(0.6f, 700f), label = "tabLift$i")
         Box(
             // ★这里绝不能挂 clickable：子级在 Main pass 先消费 down，会让父 Row 的
@@ -365,7 +373,7 @@ private fun RowScope.TabsItems(
                 }) {
                 TodoIcon(icons[i], labels[i],
                     tint = tint,
-                    modifier = Modifier.size(22.dp).graphicsLayer {
+                    modifier = Modifier.size(28.dp).graphicsLayer {
                         scaleX = iconScale; scaleY = iconScale
                         translationY = lift.dp.toPx()
                     })
@@ -385,13 +393,14 @@ private fun RowScope.TabsItems(
 /**
  * 玻璃底栏（2026-12-04 定版：胶囊折射图标 + 文字）
  *
- * ── 四层结构（顺序不能动）────────────────────────────────────────
- *   ① 玻璃本体    liquidGlassSurface 采样页面，depth 真折射，自己不移动
- *   ② 图标文字    Row(padding 4dp) —— **可见的那一份**
- *   ③ 镜像层      Row(同一条 fillMaxSize().padding(pad)) + alpha(0) + layerBackdrop
- *                  内容与 ② 完全相同（共用 TabsItems），只录不给看
- *   ④ 选中胶囊    drawBackdrop(combined(页面, 镜像), Capsule) + lens
- *                  画在最后 = 盖在图标之上，胶囊里看到的就是**被折射的图标文字**
+ * ── 绘制层序（prism_ui NavigationDock 结构）──────────────────────
+ *   ① 玻璃本体    液镜采样页面（frost 15.6 + vibrancy + 顶部高光 + 双层阴影）
+ *   ③ 平时填充    浅色半透明胶囊，lens=0 时可见，在可见图标之下
+ *   ⑤ 可见图标    Row(padding 4dp) —— 平时看到的那一份
+ *   ⑥ 镜像图标    Row(同一条 fillMaxSize().padding(pad)) + alpha(0) + layerBackdrop
+ *                  录进 tabsBd 供透镜采样，只录不给看
+ *   ④ 玻璃透镜    画在最上，采样 combined(页面, 底栏, 镜像)，lens→1 时盖住可见图标，
+ *                  边缘折射旁边按钮；画面里始终只有一份图标
  *
  * ── 「胶囊只折射上半截」这个历史 bug 的根因（已修）────────────────
  * 镜像层当初照官方抄成 `height(barHeight - pad*2)` 贴在 Box 顶部 ⇒ 内容整体比
@@ -425,14 +434,17 @@ fun BottomBar(
     val hapticView = LocalView.current
     val scope = rememberCoroutineScope()
 
-    // 透镜采样源 = 页面（打底）+ 底栏玻璃本体；图标只画可见层一份，
-    // 绝不会出现「清晰图标 + 折射图标」双影。
+    // 透镜采样源 = 页面（打底）+ 底栏玻璃本体 + 图标镜像层（tabsBd）—— 对齐
+    // prism_ui（FlSpeak）的 NavigationDock。镜像层 alpha(0) 看不见，只供透镜采样：
+    // 左右滑动时胶囊边缘才会把旁边按钮的图标文字折射进来；透镜盖在可见图标之上，
+    // 所以长按只看到透镜里那一份折射图标，不会双影；平时折射为 0 露出可见图标。
     val barBd = rememberLayerBackdrop()
+    val tabsBd = rememberLayerBackdrop()
     val pageBd = bd ?: remember { emptyBackdrop() }
-    val pillBd = rememberCombinedBackdrop(pageBd, barBd)
+    val pillBd = rememberCombinedBackdrop(pageBd, barBd, tabsBd)
 
-    // ★iOS 26 Liquid Glass 悬浮胶囊：条高 64dp、pad 4dp ⇒ 指示器 56dp（圆角 28 = 真胶囊）
-    val barHeight = 64.dp
+    // prism_ui _barHeight=62、_barPadding=4 ⇒ 指示器高 54dp，圆角 27 = 真胶囊
+    val barHeight = 62.dp
     val pad = 4.dp
 
     val liveIdx by rememberUpdatedState(idx)
@@ -451,11 +463,12 @@ fun BottomBar(
     // 平时指示器只是浅色半透明填充，弹簧动画不触发 backdrop 重采样，开销极低。
     LaunchedEffect(idx) {
         if (!dragging && kotlin.math.abs(indicator.value - idx.toFloat()) > 0.01f) {
-            indicator.animateTo(idx.toFloat(), spring(0.68f, 420f))
+            indicator.animateTo(idx.toFloat(), TravelSpring)
         }
     }
 
-    Box(modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
+    // prism_ui NavigationDock：edgeMargin = 21dp
+    Box(modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 21.dp, vertical = 10.dp)) {
         // 悬浮添加钮：浮在底栏上方右侧，独立玻璃圆钮
         Box(
             Modifier
@@ -497,22 +510,28 @@ fun BottomBar(
             // ① 悬浮胶囊底栏本体（iOS 26 Liquid Glass）：
             //   实时 backdrop blur + 轻微饱和度提升 + 顶部高光描边 + 柔和阴影，
             //   页面内容从底栏下方滚动穿过时真实透出；API<31 或软件渲染自动降级半透明纯色。
-            val pillShape = remember { RoundedCornerShape(32.dp) }
+            // prism_ui dockShadows：blur 24 / offset(0,8) alpha 0.08(暗 0.24) +
+            //                       blur 3  / offset(0,1) alpha 0.04(暗 0.12)
+            val pillShape = remember { RoundedCornerShape(31.dp) }  // 62dp 条高的一半 = 真胶囊
             Box(Modifier.fillMaxSize()
-                .shadow(14.dp, pillShape,
-                    ambientColor = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
-                    spotColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.14f))
+                .dropShadow(pillShape, androidx.compose.ui.graphics.shadow.Shadow(
+                    radius = 24.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
+                .dropShadow(pillShape, androidx.compose.ui.graphics.shadow.Shadow(
+                    radius = 3.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 1.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
                 .liquidGlassSurface(
-                    backdrop = bd, corner = 32, refract = 8f, depth = true,
+                    backdrop = bd, corner = 31, refract = 8f, depth = true,
                     chromatic = false,
-                    frost = 12f,
-                    veilAlpha = 0.05f,
-                    tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
-                    tintAlpha = 0.02f,
-                    // 规格第 1 条：顶部一道高光描边；细边 + innerRim=false，不画硬白框
+                    // prism_ui LiquidGlassStyle.pill：hazeBlur=15.6、saturation=1.925/2.1、
+                    // tint alpha=0.48(暗)/0.58(亮)（0x93F4F4F4）、rimWidth=1.3
+                    frost = 15.6f,
+                    veilAlpha = if (dark) 0.48f else 0.58f,
+                    tint = if (dark) Color(0xFF302B2D) else Color(0xFFF4F4F4),
+                    tintAlpha = if (dark) 0.48f else 0.58f,
                     topHighlight = true,
-                    showShadow = false,   // 阴影用外层 14dp 柔和投影，避免库 24dp 方形灰影
-                    edgeWidth = 0.4f,
+                    showShadow = false,
+                    edgeWidth = 1.3f,
                     innerRim = false,
                     exported = barBd,
                     vibrancy = true
@@ -555,31 +574,7 @@ fun BottomBar(
                     }
                     drawContent()
                 })
-            // ④ 长按：填充变透明，玻璃透镜（边缘折射 + 亮边高光）随 lens 淡入
-            Box(indicatorOffset
-                .width(pillWDp).height(pillHDp)
-                .graphicsLayer { alpha = lens.value }
-                .liquidGlassSurface(
-                    backdrop = pillBd,
-                    corner = 28,
-                    refract = 10f,
-                    refractAmount = 3.5f,
-                    chromatic = false,
-                    depth = false,
-                    frost = 0f,
-                    veilAlpha = 0f,
-                    tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
-                    tintAlpha = 0f,
-                    // 规格第 3 条：玻璃透镜边缘有折射感 + 亮边高光；细高光边而非 1dp 白框
-                    topHighlight = true,
-                    showShadow = false,
-                    edgeWidth = 0.4f,
-                    innerRim = false,
-                    layerBlock = indicatorScale
-                ))
-
-            // ⑤ 图标文字（可见的那一份）—— 画在指示器之上，长按透镜时图标轻微放大
-            //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
+            // ⑤ 图标文字（可见的那一份）—— 内容区 = 62dp 高 - 上下各 4dp ⇒ 54dp
             Row(Modifier.fillMaxSize().padding(pad)
                 .semantics { testTag = "bottom_tabs" }
                 // 外层：点按切换（长按拖动时内层消费了位移，不会补发点击）
@@ -604,7 +599,7 @@ fun BottomBar(
                         dragPos = startIdx
                         velTracker.resetTracking(); smoothedVel = 0f
                         lensJob?.cancel()
-                        lensJob = scope.launch { lens.animateTo(1f, spring(0.72f, 520f)) }
+                        lensJob = scope.launch { lens.animateTo(1f, PressSpring) }
                         dragOverIdx = startIdx.roundToInt().coerceIn(0, liveLast)
                     },
                     onDrag = { change, amount ->
@@ -640,9 +635,9 @@ fun BottomBar(
                             shapeVel.snapTo(smoothedVel)
                             indicator.snapTo(dragPos)
                             kotlinx.coroutines.joinAll(
-                                launch { lens.animateTo(0f, spring(0.68f, 420f)) },
-                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) },
-                                launch { indicator.animateTo(ni.toFloat(), spring(0.62f, 420f)) }
+                                launch { lens.animateTo(0f, PressSpring) },
+                                launch { shapeVel.animateTo(0f, JellySpring) },
+                                launch { indicator.animateTo(ni.toFloat(), SettleSpring) }
                             )
                         }
                         if (ni != liveIdx) onSelect(keys[ni])
@@ -655,9 +650,9 @@ fun BottomBar(
                             shapeVel.snapTo(smoothedVel)
                             indicator.snapTo(dragPos)
                             kotlinx.coroutines.joinAll(
-                                launch { lens.animateTo(0f, spring(0.68f, 420f)) },
-                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) },
-                                launch { indicator.animateTo(liveIdx.toFloat(), spring(0.68f, 420f)) }
+                                launch { lens.animateTo(0f, PressSpring) },
+                                launch { shapeVel.animateTo(0f, JellySpring) },
+                                launch { indicator.animateTo(liveIdx.toFloat(), SettleSpring) }
                             )
                         }
                     }
@@ -671,6 +666,42 @@ fun BottomBar(
                 )
             }
 
+            // ⑥ 图标镜像层（alpha=0，看不见，只供透镜采样）—— 对齐 prism_ui：
+            //   几何前缀与可见层完全一致，图标放大 1.16 倍（_lensMagnify=0.16）；tabsBd 录下后，
+            //   左右滑动时胶囊边缘就能把旁边按钮的图标文字折射进来。
+            Row(Modifier.fillMaxSize().padding(pad)
+                .alpha(0f)
+                .layerBackdrop(tabsBd)) {
+                TabsItems(
+                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
+                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
+                    onSelect = onSelect,
+                    magnify = 1.16f,   // prism_ui _lensMagnify = 0.16
+                    lens = 0f
+                )
+            }
+
+            // ④ 长按玻璃透镜：prism_ui 静态参数，走 Kyant liquidGlassSurface 单层渲染
+            Box(indicatorOffset
+                .width(pillWDp).height(pillHDp)
+                .graphicsLayer { alpha = lens.value }
+                .liquidGlassSurface(
+                    backdrop = pillBd,
+                    corner = 27,
+                    refract = 11.2f,
+                    refractAmount = 14f,
+                    chromatic = true,
+                    depth = true,
+                    frost = 0f,
+                    veilAlpha = 0f,
+                    tint = Color.Transparent,
+                    tintAlpha = 0f,
+                    topHighlight = true,
+                    showShadow = false,
+                    edgeWidth = 1.1f,
+                    innerRim = false,
+                    layerBlock = indicatorScale
+                ))
         }
     }
 }

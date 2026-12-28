@@ -24,7 +24,7 @@ android {
         //   第三段 = (vc / 11) % 11
         //   第二段 = (vc / 121) % 11
         //   每段 0~10 共 11 个值，满 10 进位 ⇒ 1.0.0.3 → 1.0.0.4 … 1.0.10.10 → 1.1.0.0
-        val vc = 60
+        val vc = 61
         versionCode = vc
         versionName = "1.${(vc / 121) % 11}.${(vc / 11) % 11}.${vc % 11}"
     }
@@ -75,7 +75,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // ★液态玻璃：Kyant0/backdrop（AGSL RuntimeShader + lens/blur/highlight）
+    // ★液态玻璃底座：Miuix blur + material（prism_ui / FlSpeak 同款渲染管线）
+    implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-material:0.9.5-rc06")
+    // ★旧底座暂留，待全部玻璃组件迁移完成后移除
     implementation("io.github.kyant0:backdrop:2.0.2")
 
     // WebDAV 同步（坚果云）

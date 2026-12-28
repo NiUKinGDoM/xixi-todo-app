@@ -11,10 +11,19 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.5.6", "2026-12-28",
+            fixed = listOf(
+                "卡片视图底栏失效：pointerInput(Unit) 使切换 4 格→3 格后手势仍绑在旧动画实例，改为 pointerInput(this) 绑定实例并用 rememberUpdatedState 读最新格宽与状态",
+                "底栏模糊一半、背后文字清晰压在图标上：lens 与 blur 同链会覆盖模糊，改为底栏本体只跑 blur + vibrancy，折射单独放在长按透镜层",
+                "长按图标被折射拉歪与双影：玻璃背景与图标分层，图标画在最上层只画一份，随按压平滑放大",
+                "按压时先方后椭圆：CircleShape 不是 CornerBasedShape，改用明确胶囊圆角 31dp/27dp，平时填充与透镜共用外层缩放",
+                "长按透镜透出清晰黑字重影、焦点滞后一格：透镜不再采未模糊原始页面，焦点格由胶囊当前位置实时推导"),
+            optimized = listOf(
+                "底栏与开关按 iOS 26 Liquid Glass 7 条规格逐项对齐：悬浮胶囊、14dp 实时模糊、1.25 轻微增艳、顶部细高光、双层柔和阴影；平时浅色半透明指示器，长按 1.39 倍玻璃透镜边缘折射旁边按钮，拖动速度液态形变、过格轻吸附与触觉反馈，松手与点按弹簧吸附；卡片视图同步生效")),
         VersionNote("v1.0.5.5", "2026-12-28",
             fixed = listOf(
                 "长按底栏「拖这里、动那里、很难拖动」：onDragStart 原来把胶囊起点设成旧选中格，现改为长按瞬间吸到手指所在格并去掉慢速吸附阻尼，1:1 跟手",
-                "长按胶囊缩在底栏框内：恢复官方 1.39 倍鼓起（56dp→78dp），上下各超出 64dp 底栏约 7dp",
+                "长按玻璃透镜鼓起 1.39 倍（56dp→78dp，上下各超出 64dp 底栏约 7dp），填充变透明并显出折射与亮边高光",
                 "长按底栏出现两份名称和图标：移除镜像图标采样层，透镜只采样页面与底栏玻璃，图标只画一份",
                 "设置开关「点一下不滑动」：graphicsLayer 的 translationX 在设置浮层里不生效（实测轨道变色但圆钮不动）；改用与底栏指示器同一套 Modifier.offset { IntOffset } 位移机制，点击显式跑弹簧动画，并删掉滑块残留的第二层 safeClickable"),
             optimized = listOf(

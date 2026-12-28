@@ -50,9 +50,10 @@ if i > 0:
     j = chrome.find("\n}\n", i)
     bar_body = chrome[i:j if j > 0 else len(chrome)]
 
-check("底栏不录镜像图标（避免长按出现双份名称与图标）",
-      "tabsBd" not in bar_body and "rememberLayerBackdrop()" in bar_body,
-      "还有镜像层 ⇒ 长按会出现两份图标文字")
+check("可见图标 + alpha(0) 镜像层（prism_ui 结构，长按只显示透镜里一份）",
+      ".alpha(0f)" in bar_body and ".layerBackdrop(tabsBd)" in bar_body
+      and "rememberLayerBackdrop()" in bar_body,
+      "缺镜像层 ⇒ 透镜边缘无法折射旁边按钮")
 
 check("透镜采样 combined（页面 + 底栏玻璃）",
       "rememberCombinedBackdrop(" in bar_body and "backdrop = pillBd" in bar_body,
@@ -67,9 +68,9 @@ check("底栏玻璃导出 barBd 供胶囊采样（exported = barBd）",
       "exported = barBd" in bar_body,
       "没导出 ⇒ 胶囊采不到玻璃，选中格会像挖了个洞")
 
-check("透镜采样两层 combined（page + bar）",
-      bool(re.search(r"rememberCombinedBackdrop\(\s*pageBd\s*,\s*barBd\s*\)", bar_body)),
-      "缺 barBd ⇒ 透镜内部没有底栏玻璃，跟旁边断层")
+check("透镜采样三层 combined（page + bar + tabs）",
+      bool(re.search(r"rememberCombinedBackdrop\(\s*pageBd\s*,\s*barBd\s*,\s*tabsBd\s*\)", bar_body)),
+      "缺 barBd/tabsBd ⇒ 透镜内部没有底栏玻璃或折射不到旁边按钮")
 
 # ★血泪：layerBackdrop 套在 drawBackdrop 外面录到的是空图层（drawBackdrop 自带离屏），
 #   表现就是"改了跟没改一样"。必须走库自己的 exported 通道。
@@ -95,9 +96,9 @@ check("长按透镜淡入、浅色填充淡出",
       "alpha = 1f - lens.value" in bar_body and "alpha = lens.value" in bar_body,
       "两层没有交叉淡入淡出 ⇒ 长按看不到透镜")
 
-check("图标文字只画一份（TabsItems 只调用一次）",
-      chrome.count("private fun RowScope.TabsItems(") == 1 and bar_body.count("TabsItems(") == 1,
-      "TabsItems 画了两遍 ⇒ 长按出现双份图标文字")
+check("TabsItems 共用定义（可见层 + alpha(0) 镜像层各一份）",
+      chrome.count("private fun RowScope.TabsItems(") == 1 and bar_body.count("TabsItems(") == 2,
+      "可见层与镜像层必须共用同一份 TabsItems，几何才不会错位")
 
 check("底栏点击与长按拖动分层共存、子级不抢手势",
       "detectTapGestures" in bar_body and "detectDragGesturesAfterLongPress" in bar_body
@@ -105,7 +106,7 @@ check("底栏点击与长按拖动分层共存、子级不抢手势",
       "子级 clickable 会先消费 down ⇒ 长按拖不动")
 
 check("长按时可见图标轻微放大（iconScale 随 lens）",
-      "1.18f + 0.10f * lens" in chrome,
+      "1.18f + 0.22f * lens" in chrome,
       "长按透镜下图标没有放大")
 
 indicator_pos = bar_body.find("// ③④ 选中项下方")
@@ -127,8 +128,8 @@ check("胶囊 frost = 0（否则镜像图标文字被糊）",
 # 折射位移 ≤ 11dp：再大就会把底栏下沿那条高光拽进胶囊（底部一条亮带 + 彩虹碎点）
 m = re.search(r"refractAmount = ([\d.]+)f", chrome)
 val = float(m.group(1)) if m else -1.0
-check("胶囊折射位移 ≤ 11dp（否则把底栏下沿高光拽进来）",
-      0 < val <= 11.0,
+check("胶囊折射位移对齐 prism_ui（refraction=14dp）",
+      0 < val <= 14.0,
       "位移 %s dp 太大或缺失" % val)
 
 check("胶囊关闭色散（11sp 的字会被彩边糊掉）",
@@ -139,14 +140,14 @@ check("胶囊宽度占满一格（不额外减 pad）",
       "val pillWDp = tabWDp" in chrome,
       "pillWDp 减了 pad*2 ⇒ 胶囊中心偏左")
 
-check("底栏官方 64dp/pad4",
-      "val barHeight = 64.dp" in chrome and "val pad = 4.dp" in chrome)
-check("胶囊是真胶囊（corner 28 = 56dp 高的一半）",
-      "corner = 28" in chrome,
+check("底栏 prism_ui 62dp/pad4",
+      "val barHeight = 62.dp" in chrome and "val pad = 4.dp" in chrome)
+check("胶囊是真胶囊（corner 27 = 54dp 高的一半）",
+      "corner = 27" in chrome,
       "圆角不等于高度一半 ⇒ 看着像长方形")
 check("胶囊高度 = 条高 - 上下 pad",
       "val pillHDp = (barHeight - pad * 2)" in chrome)
-# 2026-12-28 iOS 26 规格：长按鼓起到官方 1.39 倍（56dp→78dp，上下各超出 64dp 底栏约 7dp）；
+# 2026-12-28 iOS 26 规格：长按鼓起 1.39 倍（56dp→78dp，上下各超出底栏约 7dp）；
 # 缩放走 layerBlock 让玻璃连采样内容一起缩放
 check("长按鼓起 1.39 倍超出底栏框且走 layerBlock",
       "0.39f * lens" in chrome and "layerBlock = indicatorScale" in chrome,

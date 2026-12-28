@@ -53,6 +53,7 @@ import com.xixi.todo.nativeapp.data.advanceRepeat
 import com.xixi.todo.nativeapp.ui.liquid.LiquidBackdropHost
 import com.xixi.todo.nativeapp.ui.liquid.LiquidGlass
 import com.xixi.todo.nativeapp.ui.liquid.LocalContentBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.xixi.todo.nativeapp.ui.liquid.LocalLiquidBackdrop
 import com.xixi.todo.nativeapp.ui.theme.InkSecondary
 import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
@@ -100,6 +101,9 @@ fun TodoApp(
     // 背景基准形态喂给 bgBackdrop（页面内卡片采样它，不会自采样）
     val bgBackdrop = rememberCanvasBackdrop(onDraw = { drawTodoBackground(isDark) })
     val contentBackdrop = rememberLayerBackdrop()
+    // Miuix（prism_ui / FlSpeak 同源）内容层采样源：与 Kyant 宿主录同一棵子树，
+    // 供新底栏做 prism_ui 的真实折射与色散
+    val miuixContentBackdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop()
 
     val todos = remember { mutableStateListOf<Todo>() }
     // ★2026-12-11 读写盘共用一把锁：refreshData（双击底栏）和 persist 都走它，
@@ -601,7 +605,8 @@ fun TodoApp(
 
     CompositionLocalProvider(
         LocalLiquidBackdrop provides bgBackdrop,
-        LocalContentBackdrop provides contentBackdrop
+        LocalContentBackdrop provides contentBackdrop,
+        com.xixi.todo.nativeapp.ui.liquid.miuix.LocalMiuixContentBackdrop provides miuixContentBackdrop
     ) {
         Surface(color = if (isDark) Color(0xFF0B1220) else Color(0xFFF7F9FC)) {
             // ★★卡片视图与原界面共用同一个 LiquidBackdropHost + 背景 + 浮层架构：
@@ -622,7 +627,9 @@ fun TodoApp(
                 // ★背景 + 内容 = 唯一采样源；浮层是它的兄弟
                 LiquidBackdropHost(
                     state = contentBackdrop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                    modifier = Modifier.fillMaxSize()
+                        .layerBackdrop(miuixContentBackdrop)
+                        .graphicsLayer {
                         val r = blurAnim.value
                         renderEffect = if (r > 0.05f) androidx.compose.ui.graphics.BlurEffect(
                             radiusX = r * density,
@@ -767,7 +774,8 @@ fun TodoApp(
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
                 }
-                BottomBar(
+                com.xixi.todo.nativeapp.ui.liquid.miuix.MiuixGlassBottomBar(
+                    dark = isDark,
                     selected = if (cardViewOn) cardTab else filter,
                     onSelect = { key ->
                         if (cardViewOn) {

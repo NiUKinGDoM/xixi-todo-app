@@ -338,10 +338,9 @@ private fun SettingSwitch(
     onToggle: () -> Unit
 ) {
     // ★iOS 26 Liquid Glass 开关：玻璃质感滑块 + 拖动拉伸形变 + 松手弹簧吸附（轻微过冲）。
-    //   ★「点一下不滑动」根因：之前把 tx 在 graphicsLayer lambda **外**算成普通 Float，
-    //     lambda 内没读任何 Compose State ⇒ 浮层里重组不会让 draw layer 失效，圆钮停在原地。
-    //     现在所有位移/形变都在 graphicsLayer lambda 内直接读 Animatable / State，
-    //     State 变化必然触发重绘；点击与拖动两条路径都走动画。
+    //   ★「点一下不滑动」根因：graphicsLayer 的 translationX 在设置浮层里不生效（轨道变色但
+    //     圆钮不动），现改用与底栏指示器同一套 Modifier.offset { IntOffset } 驱动位移，
+    //     graphicsLayer 只做拉伸形变；点击与拖动两条路径都走动画。
     val thumb = remember { Animatable(if (checked) 1f else 0f) }
     val stretch = remember { Animatable(0f) }
     var dragging by remember { mutableStateOf(false) }

@@ -60,12 +60,12 @@ check("graphicsLayer 常驻", "graphicsLayer" in liquid)
 # 底栏/胶囊去白边：innerRim 开关必须存在，且三处调用都传 false（2026-12-07 用户要求）
 check("innerRim 去白边开关", "innerRim: Boolean = true" in liquid and "if (innerRim)" in liquid)
 chrome = read(UI / "TodoChrome.kt")
-check("底栏三处关白边", chrome.count("innerRim = false") == 3)
+check("底栏/透镜/添加钮三处关白边", chrome.count("innerRim = false") == 3)
 # 胶囊放大必须走 layerBlock（库内部绘制层），放外层 graphicsLayer 会导致采样内容不跟着缩放、字被裁一半
 check("layerBlock 缩放透传", "layerBlock: (GraphicsLayerScope.() -> Unit)? = null" in liquid
       and "layerBlock = layerBlock" in liquid)
 check("指示器长按透镜走 layerBlock", "layerBlock = indicatorScale" in chrome and "pillScale(vel, lens.value)" in chrome)
-check("长按鼓起 1.39 倍玻璃透镜并超出底栏框",
+check("长按鼓起 1.39 倍玻璃透镜（超出底栏框）",
       "0.39f * lens" in chrome and "detectDragGesturesAfterLongPress" in chrome)
 check("长按拖动从手指所在格起步（不是旧选中格）",
       "onDragStart = { startOffset ->" in chrome and "(startOffset.x / tabW)" in chrome)
@@ -77,17 +77,18 @@ _tabs = chrome[chrome.find("private fun RowScope.TabsItems("):chrome.find("fun B
 check("底栏手势不被子级 clickable 抢先消费",
       "detectTapGestures" in chrome and "interactive" not in _tabs
       and "子级在 Main pass 先消费" in _tabs)
-check("透镜不采样镜像图标（无双影）",
-      "rememberCombinedBackdrop(pageBd, barBd)" in chrome and "tabsBd" not in chrome)
+check("透镜采样 alpha(0) 镜像图标层（边缘折射旁边按钮且无双影）",
+      "rememberCombinedBackdrop(pageBd, barBd, tabsBd)" in chrome
+      and ".alpha(0f)" in chrome and ".layerBackdrop(tabsBd)" in chrome)
 check("底栏拖动由同步 State 驱动（不靠协程 snap）",
       "if (dragging) dragPos else indicator.value" in chrome)
 check("底栏/透镜/添加钮有顶部高光但无硬白框",
       chrome.count("topHighlight = true") >= 3
       and "Stroke(width = 1.dp.toPx())" not in chrome
       and "edgeWidth = 1.0f" not in chrome)
-check("底栏实时模糊+增艳+顶部高光+柔和阴影",
-      "frost = 12f" in chrome and "vibrancy = true" in chrome
-      and ".shadow(14.dp" in chrome and "topHighlight = true" in chrome)
+check("底栏 prism_ui 模糊15.6+增艳+顶部高光+双层阴影",
+      "frost = 15.6f" in chrome and "vibrancy = true" in chrome
+      and chrome.count(".dropShadow(") >= 2 and "topHighlight = true" in chrome)
 
 # 2. 不许在 liquidGlassSurface 里用 Modifier.clip（知识库铁律 3）
 #    只查玻璃本体函数体；自绘平面件 glassBar/glassStatic 的 clip 是允许的
@@ -184,6 +185,36 @@ check("点击开关显式跑动画（不靠 LaunchedEffect 时机）",
 check("开关拖动由同步 State 驱动（无残留双层 clickable）",
       "if (dragging) dragProgress else progress" in _sw
       and _sw.count(".safeClickable(") == 1)
+
+
+# 2026-12-28 按 7 条规格实现的 Miuix 底栏（卡片/普通视图共用）
+_mb = read(UI / "liquid/miuix/MiuixGlassBottomBar.kt")
+_drag = read(UI / "liquid/miuix/DampedDragAnimation.kt")
+_app = read(UI / "TodoApp.kt")
+check("Miuix 底座底栏已接入 TodoApp（卡片视图同步生效）",
+      _app.count("MiuixGlassBottomBar(") == 1
+      and 'keys = if (cardViewOn) listOf("star", "plan", "done")' in _app
+      and len(_mb) > 1000)
+check("规格1：悬浮胶囊边距 + 实时模糊 + 轻微增艳 + 顶部高光 + 双层阴影",
+      "padding(horizontal = 30.dp, vertical = 10.dp)" in _mb
+      and "blur(14.dp.toPx(), 14.dp.toPx())" in _mb
+      and "val pillSaturation = 1.25f" in _mb
+      and "drawEdgeStroke(shape = barShape, stroke = pillSpecular, alpha = 0.35f)" in _mb
+      and "radius = 24.dp" in _mb and "radius = 3.dp" in _mb
+      and "val barShape = RoundedCornerShape(31.dp)" in _mb
+      and "val pillShape = RoundedCornerShape(27.dp)" in _mb)
+check("规格2/3：平时浅色半透明 + 长按 1.39 倍玻璃透镜（边缘折射/亮边/图标放大）",
+      "pressedScale = 78f / 56f" in _mb
+      and "Color.White.copy(alpha = if (dark) 0.12f else 0.26f)" in _mb
+      and "refractionHeight = 11.2.dp.toPx() * progress" in _mb
+      and "refractionAmount = 7.dp.toPx() * progress" in _mb
+      and "layerBackdrop(tabsBackdrop)" in _mb
+      and "rememberCombinedBackdrop(backdrop, tabsBackdrop)" in _mb)
+check("规格4/5/6：阻尼拖拽 + spring 过冲 + 焦点跟随 + 视图切换手势绑定正确",
+      "Modifier.pointerInput(this)" in _drag
+      and "rememberUpdatedState(tabWidthPx)" in _mb
+      and "dampedDrag.updateValue(idx.toFloat())" in _mb
+      and "dampedDrag.value != idx.toFloat()" in _mb)
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
