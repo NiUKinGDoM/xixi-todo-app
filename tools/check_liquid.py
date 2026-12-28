@@ -64,8 +64,11 @@ check("底栏三处关白边", chrome.count("innerRim = false") == 3)
 # 胶囊放大必须走 layerBlock（库内部绘制层），放外层 graphicsLayer 会导致采样内容不跟着缩放、字被裁一半
 check("layerBlock 缩放透传", "layerBlock: (GraphicsLayerScope.() -> Unit)? = null" in liquid
       and "layerBlock = layerBlock" in liquid)
-check("胶囊缩放走 layerBlock", "layerBlock = {" in chrome and "pillScale(shapeVel.value, pressProgress)" in chrome)
-check("放大幅度恢复官方 1.39", "0.39f * press" in chrome)
+check("指示器长按透镜走 layerBlock", "layerBlock = indicatorScale" in chrome and "pillScale(shapeVel.value, lens.value)" in chrome)
+check("长按放大 1.15 倍玻璃透镜", "0.15f * lens" in chrome and "detectDragGesturesAfterLongPress" in chrome)
+check("底栏实时模糊+增艳+高光+柔和阴影",
+      "frost = 12f" in chrome and "vibrancy = true" in chrome
+      and "topHighlight = true" in chrome and ".shadow(14.dp" in chrome)
 
 # 2. 不许在 liquidGlassSurface 里用 Modifier.clip（知识库铁律 3）
 #    只查玻璃本体函数体；自绘平面件 glassBar/glassStatic 的 clip 是允许的
@@ -146,6 +149,14 @@ check("分类缓存随定义变化失效", "remember(todos, cats)" in read(UI / 
 store = read(SRC / "data/TodoStore.kt")
 for field in ("pinned", "order", "doneCount", "lastDoneAt", "createdAt", "repeat", "priority"):
     check(f"字段对齐 {field}", f'"{field}"' in store)
+
+_sw = dialogs[dialogs.find("private fun SettingSwitch("):dialogs.find("private fun SettingAction(")]
+check("设置开关圆钮滑移动画",
+      "Animatable(" in _sw and "val tx = travel * progress" in _sw and "translationX = tx" in _sw)
+check("设置开关支持手指拖动",
+      "detectHorizontalDragGestures" in _sw and "thumb.snapTo" in _sw)
+check("设置开关弹簧吸附与拉伸形变",
+      "switchSpring" in _sw and "glassScaleX" in _sw and "stretch.snapTo" in _sw)
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

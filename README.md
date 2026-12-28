@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.5.3**（versionCode 58）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=58 → `1.0.5.3`）
+- 当前版本：**v1.0.5.4**（versionCode 59）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=59 → `1.0.5.4`）
 
 ## 下载与安装
 
@@ -116,6 +116,11 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.4
+- **新增**：底栏改 iOS 26 Liquid Glass 悬浮胶囊（实时模糊 + 增艳 + 顶部高光描边 + 柔和阴影，低版本降级半透明纯色）；长按指示器放大 1.15 倍变玻璃透镜，拖动随速度拉伸、过 tab 吸附与触觉反馈，松手弹簧吸附
+- **优化**：点按 tab 指示器弹簧滑动不跳变；设置开关滑块玻璃质感、拖动拉伸、松手弹簧吸附
+- **修复**：设置开关点击只有开关效果、圆钮不滑动
 
 ### v1.0.5.3
 - **新增**：分类定义纳入 WebDAV 云端同步（`categories.json` + `categories.meta.json`），与待办各自独立时间戳判新旧，双端分类增删改自动互通

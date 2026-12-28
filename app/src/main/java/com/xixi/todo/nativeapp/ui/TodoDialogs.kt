@@ -34,8 +34,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -322,14 +331,23 @@ private fun SettingSwitch(
     icon: TodoIcon? = null,
     onToggle: () -> Unit
 ) {
-    // ★2026-12-25 修复「点了没效果 / 滑块不滑动」：
-    //   原来用 Modifier.offset { IntOffset } 在 measure 阶段读动画值，Popup 窗口里
-    //   未可靠触发重新布局 ⇒ 滑块看着不动；改成 graphicsLayer 的 translationX
-    //   在合成层读动画值，每帧只改矩阵不重组，滑过去平滑且可靠。
-    val thumb by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(0.72f, 700f), label = "settingSwitch"
-    )
+    // ★iOS 26 Liquid Glass 开关：玻璃质感滑块 + 拖动拉伸形变 + 松手弹簧吸附（轻微过冲）。
+    //   progress / stretch 都在 graphicsLayer lambda 外读取，每帧重组把新值送到合成层，
+    //   避免浮层里不重绘导致圆钮停在原地。
+    val thumb = remember { Animatable(if (checked) 1f else 0f) }
+    val stretch = remember { Animatable(0f) }
+    val switchScope = rememberCoroutineScope()
+    val switchSpring = spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
+    LaunchedEffect(checked) {
+        thumb.animateTo(if (checked) 1f else 0f, switchSpring)
+    }
+    val progress by thumb.asState()
+    val dragStretch by stretch.asState()
+    val travel = with(LocalDensity.current) { 18.dp.toPx() }
+    val tx = travel * progress
+    val trackColor = lerp(InkMuted.copy(alpha = 0.30f), AccentIndigo, progress)
+    val glassScaleX = 1f + dragStretch
+    val glassScaleY = 1f - dragStretch * 0.42f
     Row(
         Modifier.fillMaxWidth()
             .safeClickable(onClickLabel = title, onClick = onToggle)
@@ -355,16 +373,59 @@ private fun SettingSwitch(
             }
         }
         Spacer(Modifier.width(10.dp))
-        // 滑块本身也接点击，避免点右侧圆钮时事件被吞
+        // 圆钮可点可拖：拖动手势消费水平位移，点击仍由 safeClickable 切换
         Box(
             Modifier.size(44.dp, 26.dp).clip(CircleShape)
-                .background(if (checked) AccentIndigo else InkMuted.copy(alpha = 0.30f))
+                .background(trackColor)
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                .pointerInput(travel) {
+                    var startProgress = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { startProgress = thumb.value },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            switchScope.launch {
+                                thumb.snapTo((startProgress + dragAmount / travel).coerceIn(0f, 1f))
+                                // 拖得越快横向拉伸越明显
+                                stretch.snapTo((kotlin.math.abs(dragAmount) * 0.014f).coerceIn(0f, 0.26f))
+                            }
+                        },
+                        onDragEnd = {
+                            val wantOn = thumb.value >= 0.5f
+                            switchScope.launch {
+                                stretch.animateTo(0f, switchSpring)
+                                thumb.animateTo(if (wantOn) 1f else 0f, switchSpring)
+                            }
+                            if (wantOn != checked) onToggle()
+                        },
+                        onDragCancel = {
+                            switchScope.launch {
+                                stretch.animateTo(0f, switchSpring)
+                                thumb.animateTo(if (checked) 1f else 0f, switchSpring)
+                            }
+                        }
+                    )
+                }
                 .safeClickable(onClickLabel = title, onClick = onToggle)
                 .padding(3.dp)
         ) {
+            // 玻璃质感滑块：渐变白 + 顶部高光 + 柔和阴影，低版本自动保持半透明纯色外观
             Box(
-                Modifier.size(20.dp).clip(CircleShape).background(Color.White)
-                    .graphicsLayer { translationX = 18.dp.toPx() * thumb }
+                Modifier.size(20.dp).clip(CircleShape)
+                    .shadow(3.dp, CircleShape,
+                        ambientColor = Color.Black.copy(alpha = 0.12f),
+                        spotColor = Color.Black.copy(alpha = 0.18f))
+                    .background(Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = 0.98f),
+                        0.55f to Color.White.copy(alpha = 0.88f),
+                        1f to Color(0xFFE7EEFF).copy(alpha = 0.94f)
+                    ))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                    .graphicsLayer {
+                        translationX = tx
+                        scaleX = glassScaleX
+                        scaleY = glassScaleY
+                    }
             )
         }
     }

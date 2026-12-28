@@ -11,6 +11,14 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.5.4", "2026-12-28",
+            added = listOf(
+                "底栏改为 iOS 26 Liquid Glass 悬浮胶囊：实时 backdrop blur + 轻微饱和度提升 + 顶部高光描边 + 柔和阴影，内容从底栏下方滚动穿过时透出（低版本降级半透明纯色）",
+                "长按指示器放大 1.15 倍变玻璃透镜：边缘折射 + 亮边高光 + 图标轻微放大；拖动实时跟随并随速度拉伸形变，经过 tab 有吸附感与触觉反馈，松手弹簧吸附并切页"),
+            optimized = listOf(
+                "点按任意 tab 指示器也用弹簧动画滑动，不再瞬间跳变",
+                "设置开关滑块改玻璃质感，拖动拉伸形变、松手弹簧吸附到开/关位置"),
+            fixed = listOf("设置开关点击只有开关效果、圆钮不滑动：显式 Animatable + 重组读取位移 + 支持手指拖动")),
         VersionNote("v1.0.5.3", "2026-12-25",
             added = listOf("分类定义纳入 WebDAV 云端同步（categories.json + categories.meta.json）：与待办各自独立时间戳判新旧，手机与电脑的新增/重命名/改色/删除分类自动互通"),
             optimized = listOf("分类改动 2 秒防抖同步、切后台前补推；手动上传/下载一键同步待办与分类；分类格式统一去重与非法色过滤"),

@@ -66,7 +66,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Density
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -292,18 +294,13 @@ private fun topFeatherBrush(solidFraction: Float, color: Color, peak: Float = 1f
 }
 
 /**
- * 拖动速度 → 胶囊形变（徒步小记校准过的量级）：
- *   速度给 stretch ±12% / squash ±5%，按压给整体鼓起。
- *
- * ★鼓起幅度 2026-12-07 按用户要求恢复到官方 1.39（v1.0.3.8 起曾被收到 1.06）：
- *   官方 LiquidBottomTabs 的 pressedScale = 78/56 ≈ 1.39，按下去胶囊明显鼓起。
- *   1.39 会让 56dp 胶囊长到 ~78dp、鼓出 64dp 底栏上下各 7dp ——
- *   这是官方的手感，用户明确要回这个幅度。
+ * iOS 26 Liquid Glass 指示器形变：
+ *   长按放大到 1.15 倍，拖动速度越快横向拉伸越明显（液态形变），纵向轻微收窄。
  */
-private fun pillScale(velocity: Float, press: Float): Pair<Float, Float> {
-    val base = 1f + 0.39f * press.coerceIn(0f, 1f)
-    val stretch = (velocity * 0.09f).coerceIn(-0.12f, 0.12f)
-    val squash = (velocity * 0.035f).coerceIn(-0.05f, 0.05f)
+private fun pillScale(velocity: Float, lens: Float): Pair<Float, Float> {
+    val base = 1f + 0.15f * lens.coerceIn(0f, 1f)
+    val stretch = (velocity * 0.10f).coerceIn(-0.20f, 0.20f)
+    val squash = (velocity * 0.04f).coerceIn(-0.08f, 0.08f)
     return (base / (1f - stretch)) to (base * (1f - squash))
 }
 
@@ -329,7 +326,8 @@ private fun RowScope.TabsItems(
     dragOverIdx: Int,
     interactive: Boolean,
     onSelect: (String) -> Unit,
-    magnify: Float = 1f
+    magnify: Float = 1f,
+    lens: Float = 0f
 ) {
     keys.forEachIndexed { i, key ->
         val active = i == idx
@@ -344,7 +342,7 @@ private fun RowScope.TabsItems(
         }
         // ★灵动：选中时图标弹一下+上浮（低阻尼 spring 回弹），同徒步小记
         val iconScale by animateFloatAsState(
-            targetValue = if (active) 1.18f else 1f,
+            targetValue = if (active) 1.18f + 0.10f * lens else 1f,
             animationSpec = spring(0.45f, 780f), label = "tabIcon$i")
         val lift by animateFloatAsState(
             targetValue = if (active) -1.5f else 0f,
@@ -352,7 +350,9 @@ private fun RowScope.TabsItems(
         Box(
             Modifier.width(tabWDp).fillMaxHeight()
                 .then(
-                    if (interactive) Modifier.safeClickable { onSelect(key) }
+                    // 长按拖动松手时 clickable 可能补发一次点击：透镜还在回弹(lens>0.05)时忽略，
+                    // 避免把刚拖到的目标页又切回按下时那一格
+                    if (interactive) Modifier.safeClickable { if (lens < 0.05f) onSelect(key) }
                     else Modifier
                 ),
             contentAlignment = Alignment.Center
@@ -443,13 +443,14 @@ fun BottomBar(
     val pageBd = bd ?: remember { emptyBackdrop() }
     val pillBd = rememberCombinedBackdrop(pageBd, barBd, tabsBd)
 
-    // ★官方 LiquidBottomTabs 尺寸：条高 64dp、pad 4dp ⇒ 胶囊 56dp（圆角 28 = 真胶囊）
+    // ★iOS 26 Liquid Glass 悬浮胶囊：条高 64dp、pad 4dp ⇒ 指示器 56dp（圆角 28 = 真胶囊）
     val barHeight = 64.dp
     val pad = 4.dp
 
     val liveIdx by rememberUpdatedState(idx)
     val liveLast by rememberUpdatedState(lastIndex)
     val indicator = remember { Animatable(idx.toFloat()) }
+    val lens = remember { Animatable(0f) }        // 0=浅色半透明填充，1=长按玻璃透镜
     val panelShift = remember { Animatable(0f) }
     val shapeVel = remember { Animatable(0f) }
     // ★拖拽期只保留一个协程 job：新事件取消旧的，避免每帧堆积多个 snap 协程
@@ -460,12 +461,12 @@ fun BottomBar(
     var smoothedVel by remember { mutableFloatStateOf(0f) }
     val velTracker = remember { VelocityTracker() }
 
-    // ★2026-12-25 切页卡顿根因：点击切 tab 时胶囊用 420 刚度的弹簧游动 ~350ms，
-    //   而胶囊每帧都要对 combinedBackdrop(page+bar+tabs) 重新做 AGSL 折射采样
-    //   —— 三层合成 + 全屏页面采样在每帧重算，正是「切页卡一下」的主体。
-    //   改为点击切页直接 snap 到位（只重算 1 帧）；拖拽松手仍保留跟手弹性。
+    // 点击任意 tab：指示器始终用弹簧滑过去（有轻微过冲），绝不瞬间跳变。
+    // 平时指示器只是浅色半透明填充，弹簧动画不触发 backdrop 重采样，开销极低。
     LaunchedEffect(idx) {
-        if (!dragging) indicator.snapTo(idx.toFloat())
+        if (!dragging && kotlin.math.abs(indicator.value - idx.toFloat()) > 0.01f) {
+            indicator.animateTo(idx.toFloat(), spring(0.68f, 420f))
+        }
     }
 
     Box(modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -511,110 +512,163 @@ fun BottomBar(
             val panelOffset = maxPanelShift * kotlin.math.sign(panelFraction) *
                 androidx.compose.animation.core.EaseOut.transform(kotlin.math.abs(panelFraction))
 
-            // ① 玻璃本体（唯一离屏层；它自己不动，所以不会留残影）
-            //   ★exported = barBd：让这块玻璃把自己的合成结果导出一份给胶囊采样。
-            //     必须走库的 exported 通道，不能在外面套 .layerBackdrop(barBd)。
-            //     实测（2026-12-04）：layerBackdrop 套在 drawBackdrop 外面录到的是空图层
-            //     （drawBackdrop 自己就有一层离屏，录不进外层 GraphicsLayer），
-            //     胶囊采样结果跟不带 barBd 一模一样 —— 就是用户看到的"挖洞"。
+            // ① 悬浮胶囊底栏本体（iOS 26 Liquid Glass）：
+            //   实时 backdrop blur + 轻微饱和度提升 + 顶部高光描边 + 柔和阴影，
+            //   页面内容从底栏下方滚动穿过时真实透出；API<31 或软件渲染自动降级半透明纯色。
+            val pillShape = remember { RoundedCornerShape(32.dp) }
             Box(Modifier.fillMaxSize()
+                .shadow(14.dp, pillShape,
+                    ambientColor = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.14f))
                 .graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
-                    backdrop = bd, corner = 26, refract = 10f, depth = true,
-                    // ★2026-12-25 真机截图：滚动大量文字时底栏出现彩虹条纹（色散），关掉色散
+                    backdrop = bd, corner = 32, refract = 8f, depth = true,
                     chromatic = false,
-                    // ★2026-12-07 用户要求去掉底栏磨砂：frost=0 让效果链完全跳过 blur，
-                    //   底栏只剩真折射 + vibrancy 增艳，背后画面不再被糊成雾。
-                    //   frost<=0 时 LiquidGlass 不调 blur（胶囊早已是 0f）。
-                    frost = 0f, veilAlpha = 0f,
+                    frost = 12f,
+                    veilAlpha = 0.05f,
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
-                    tintAlpha = 0.015f,
-                    // ★2026-12-07 用户要求去掉白框：关掉整个 Highlight 节点
-                    //   （topHighlight=false + edgeWidth=0，库直接 drawContent 跳过），
-                    //   再配 innerRim=false 去掉自绘的那圈描边 —— 底栏边缘不再套白框。
-                    //   注意：斜向高光与白边是同一个 Highlight，会一起消失。
-                    topHighlight = false, showShadow = false, edgeWidth = 0f,
-                    innerRim = false,   // ★去白边：跳过内壁那两道自绘描边
+                    tintAlpha = 0.02f,
+                    topHighlight = true,
+                    showShadow = false,   // 阴影用外层 14dp 柔和投影，避免库 24dp 方形灰影
+                    edgeWidth = 0.6f,
+                    innerRim = false,
                     exported = barBd,
-                    // ★2026-12-25 真机截图：文字滚动时底栏出现彩虹条纹，关掉 vibrancy 增艳（视觉差异极小）
-                    vibrancy = false
+                    vibrancy = true
                 ))
 
-            // ★2026-12-08 双击底栏回弹（徒步小记同款）：短按/双击也让胶囊鼓起再弹回。
-            //   原来 pressProgress 只由 dragging 驱动 —— 短按和连点两下完全不触发，
-            //   所以用户「没压扁」。照徒步小记在 Row 上用最底层 awaitPointerEvent(Initial)
-            //   独立检测"手指在不在"，不消费事件，跟 detectDragGestures / clickable 不打架。
-            var pointerDown by remember { mutableStateOf(false) }
-            // 按压进度：连续值，胶囊据此平滑鼓起。
-            // ★2026-12-25：原来 0.38/620 过软，按下+抬起合计 ~500ms 每帧重采样三层 backdrop，
-            //   换成 0.72/1250（约 130ms 到位、保留轻微回弹），切页手感明显变轻快。
-            val pressProgress by animateFloatAsState(
-                targetValue = if (dragging || pointerDown) 1f else 0f,
-                animationSpec = spring(0.72f, 1250f), label = "pillPress")
+            // ② 镜像层：录一份完全相同的图标给长按透镜采样（alpha=0，画了看不见）
+            //   ★Modifier 前缀必须与可见层一模一样（fillMaxSize().padding(pad)）
+            Row(Modifier.fillMaxSize().padding(pad)
+                .alpha(0f)
+                .layerBackdrop(tabsBd)) {
+                TabsItems(
+                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
+                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
+                    interactive = false, onSelect = onSelect,
+                    magnify = 1f + 0.15f * lens.value,
+                    lens = lens.value
+                )
+            }
 
-            // ② 图标文字（可见的那一份）—— 必须先画，胶囊（④）画在它上面
+            // ③④ 选中项下方的胶囊指示器：平时浅色半透明填充，长按交叉淡入玻璃透镜。
+            //   两层常驻、链结构不变（不出残影）；缩放与速度拉伸同步作用在两层上。
+            val indicatorOffset = Modifier.offset {
+                IntOffset((indicator.value * tabW + padPx).roundToInt(), padPx.roundToInt())
+            }
+            val indicatorScale: GraphicsLayerScope.() -> Unit = {
+                val s = pillScale(shapeVel.value, lens.value)
+                scaleX = s.first
+                scaleY = s.second
+            }
+            // ③ 平时：浅色半透明填充 + 顶部一道亮边高光（纯 Canvas，零离屏层）
+            Box(indicatorOffset
+                .width(pillWDp).height(pillHDp)
+                .graphicsLayer {
+                    alpha = 1f - lens.value
+                    indicatorScale()
+                }
+                .drawWithContent {
+                    val w = size.width
+                    val h = size.height
+                    if (w > 0.5f && h > 0.5f) {
+                        val cr = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f)
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = if (dark) 0.18f else 0.44f),
+                                0.55f to Color.White.copy(alpha = if (dark) 0.10f else 0.26f),
+                                1f to Color.White.copy(alpha = if (dark) 0.13f else 0.32f)
+                            ), cornerRadius = cr
+                        )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = if (dark) 0.34f else 0.70f),
+                                0.35f to Color.Transparent
+                            ), cornerRadius = cr,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+                        )
+                    }
+                    drawContent()
+                })
+            // ④ 长按：填充变透明，玻璃透镜（边缘折射 + 亮边高光）随 lens 淡入
+            Box(indicatorOffset
+                .width(pillWDp).height(pillHDp)
+                .graphicsLayer { alpha = lens.value }
+                .liquidGlassSurface(
+                    backdrop = pillBd,
+                    corner = 28,
+                    refract = 10f,
+                    refractAmount = 3.5f,
+                    chromatic = false,
+                    depth = false,
+                    frost = 0f,
+                    veilAlpha = 0.02f,
+                    tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
+                    tintAlpha = 0.02f,
+                    topHighlight = true,
+                    showShadow = false,
+                    edgeWidth = 0.9f,
+                    innerRim = false,
+                    layerBlock = indicatorScale
+                ))
+
+            // ⑤ 图标文字（可见的那一份）—— 画在指示器之上，长按透镜时图标轻微放大
             //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
             Row(Modifier.fillMaxSize().padding(pad)
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val e = awaitPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            pointerDown = e.changes.any { it.pressed }
-                        }
-                    }
-                }
                 .pointerInput(tabW) {
-                detectDragGestures(
+                detectDragGesturesAfterLongPress(
                     onDragStart = {
-                        // ★按压震动默认开：统一走 SafeTap（尊重「震动反馈」开关，默认 true），
-                        //  不在事件入口硬编码 CLOCK_TICK，避免关了开关还震。
+                        // 长按生效 → 指示器放大 1.15 倍、填充变透明并显出玻璃透镜
                         SafeTap.tap(hapticView)
+                        dragging = true
                         dragPos = indicator.value
                         velTracker.resetTracking(); smoothedVel = 0f
                         dragJob?.cancel()
-                        dragJob = scope.launch { shapeVel.snapTo(0f) }
-                        // ★拖动第一帧就要把当前格点亮：原来 dragOverIdx 初始是 -1，
-                        //   从按下到第一次 onDrag 之间所有格子只剩 active 蓝，
-                        //   看着像"滑动时当前页按钮颜色没了"。
+                        dragJob = scope.launch {
+                            lens.animateTo(1f, spring(0.72f, 520f))
+                            shapeVel.snapTo(0f)
+                        }
                         dragOverIdx = dragPos.roundToInt().coerceIn(0, liveLast)
-                        dragging = true
                     },
                     onDrag = { change, amount ->
                         change.consume()
+                        val prevIdx = dragPos.roundToInt().coerceIn(0, liveLast)
                         dragPos = (dragPos + amount.x / tabW).coerceIn(0f, liveLast.toFloat())
-                        // ★合并成一个协程并取消上一个：原来每个 drag 事件 launch 3 个协程，
-                        //   高频滑动时协程调度和取消的比重比形变本身还大。
-                        dragJob?.cancel()
-                        dragJob = scope.launch {
-                            indicator.snapTo(dragPos)
-                            shapeVel.snapTo(smoothedVel)
-                            panelShift.snapTo(panelShift.value + amount.x)
-                        }
-                        // ★经过的格子即时变蓝
-                        val newIdx = dragPos.roundToInt().coerceIn(0, liveLast)
-                        if (newIdx != dragOverIdx) dragOverIdx = newIdx
                         try {
                             velTracker.addPosition(change.uptimeMillis, Offset(dragPos, 0f))
                             val raw = velTracker.calculateVelocity().x / liveLast.coerceAtLeast(1).toFloat()
                             smoothedVel += (raw - smoothedVel) * 0.30f
                         } catch (t: Throwable) { smoothedVel = 0f }
+                        // 慢速时给一点吸附感，快速甩动时跟随更自由
+                        if (kotlin.math.abs(smoothedVel) < 1.2f) {
+                            val nearest = dragPos.roundToInt().toFloat()
+                            dragPos += (nearest - dragPos) * 0.08f
+                        }
+                        dragJob?.cancel()
+                        dragJob = scope.launch {
+                            indicator.snapTo(dragPos)
+                            shapeVel.snapTo(smoothedVel)
+                        }
+                        // 经过每个 tab 给一次轻触觉反馈
+                        val newIdx = dragPos.roundToInt().coerceIn(0, liveLast)
+                        if (newIdx != prevIdx) {
+                            SafeTap.tap(hapticView)
+                            dragOverIdx = newIdx
+                        }
                     },
                     onDragEnd = {
                         dragging = false
                         dragOverIdx = -1
                         val ni = dragPos.roundToInt().coerceIn(0, liveLast)
-                        if (ni != liveIdx) onSelect(keys[ni])
-                        else scope.launch { indicator.animateTo(ni.toFloat(), spring(0.62f, 420f)) }
-                        // ★合并成一个协程：三条 spring 并发 launch 会互相抢调度，
-                        //   在 layer 阶段读同一个 Animatable 时还可能导致同帧值不一致。
                         dragJob?.cancel()
                         dragJob = scope.launch {
+                            // 松手：弹簧吸附（轻微过冲），恢复浅色半透明填充，再切页
                             kotlinx.coroutines.joinAll(
-                                launch { shapeVel.animateTo(0f, spring(1f, 240f, 0.001f)) },
-                                launch { panelShift.animateTo(0f, spring(1f, 300f, 0.5f)) }
+                                launch { lens.animateTo(0f, spring(0.68f, 420f)) },
+                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) },
+                                launch { indicator.animateTo(ni.toFloat(), spring(0.62f, 420f)) }
                             )
                         }
+                        if (ni != liveIdx) onSelect(keys[ni])
                     },
                     onDragCancel = {
                         dragging = false
@@ -622,9 +676,9 @@ fun BottomBar(
                         dragJob?.cancel()
                         dragJob = scope.launch {
                             kotlinx.coroutines.joinAll(
-                                launch { indicator.animateTo(liveIdx.toFloat(), spring(0.8f, 400f)) },
-                                launch { shapeVel.animateTo(0f, spring(1f, 240f, 0.001f)) },
-                                launch { panelShift.animateTo(0f, spring(1f, 300f, 0.5f)) }
+                                launch { lens.animateTo(0f, spring(0.68f, 420f)) },
+                                launch { indicator.animateTo(liveIdx.toFloat(), spring(0.68f, 420f)) },
+                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) }
                             )
                         }
                     }
@@ -633,78 +687,11 @@ fun BottomBar(
                 TabsItems(
                     tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
                     idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
-                    interactive = true, onSelect = onSelect
+                    interactive = true, onSelect = onSelect,
+                    lens = lens.value
                 )
             }
 
-            // ③ 镜像层：录一份完全相同的图标给胶囊采样（alpha=0，画了看不见）
-            //   ★Modifier 前缀必须与 ② 一模一样（fillMaxSize().padding(pad)）：
-            //     差 1dp，采样就整体错位 —— 这正是当年「只折射上半截」的根因。
-            //   ★alpha(0f) 必须在 layerBackdrop 之前（外层），否则录进去的内容也是透明的。
-            Row(Modifier.fillMaxSize().padding(pad)
-                .alpha(0f)
-                .layerBackdrop(tabsBd)) {
-                TabsItems(
-                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
-                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
-                    interactive = false, onSelect = onSelect,
-                    // 放大 8%：胶囊采样这一份 ⇒ 胶囊里的图标文字比外面大一号，
-                    // 看上去就是"被玻璃放大了一档"，而不是"贴在玻璃上"。
-                    magnify = 1.15f
-                )
-            }
-
-            // ④ 选中胶囊 —— 盖在图标之上，采样「页面 + 镜像图标」
-            //   所以胶囊里看到的就是被折射的图标和文字（官方 LiquidBottomTabs 同款）。
-            //   跟手滑 + 速度形变 + 按压鼓起都只改自己的 graphicsLayer（链结构不变，无残影）。
-            Box(Modifier
-                .offset {
-                    IntOffset(
-                        // BoxWithConstraints 本身无 padding，胶囊 offset 要自己带 padPx
-                        (indicator.value * tabW + padPx).roundToInt(),
-                        padPx.roundToInt()
-                    )
-                }
-                .width(pillWDp).height(pillHDp)
-                .liquidGlassSurface(
-                    // ★采样 combined：页面 + 镜像图标 ⇒ 胶囊内部是真·折射后的图标文字
-                    backdrop = pillBd,
-                    // 胶囊圆角 = 高度的一半（56 / 2 = 28）⇒ 真胶囊，不是圆角矩形
-                    corner = 28,
-                    // ★「狠」不靠带宽，靠放大（2026-12-04 三档实测结论）：
-                    //   · 带宽只决定「多大面积参与弯折」，22dp 已覆盖胶囊大半圈，
-                    //     中间只剩 12dp 平面 —— 这旋钮到顶了，但对观感几乎没贡献。
-                    //   · 位移决定「弯多狠」，可它带方向性：5dp 就把正圆环拉成竖椭圆，
-                    //     像图标被拉坏。所以位移守在 3.5dp。
-                    //   · 真正的狠劲来自镜像层 magnify 1.15：等比放大，圆还是圆，
-                    //     但图标文字明显比外面大一圈、笔画更饱满 —— 一眼就能看出
-                    //     「这东西在玻璃里面、被放大了」。带宽收到 14dp 只留边缘一圈弯折。
-                    // ★色散必须关：11sp 的字被 3dp 色散镶一圈彩边，像压坏的印刷品。
-                    // ★位移 ≤ 11dp：再大就把底栏下沿那条高光拽进胶囊（底部亮带 + 彩虹碎点）。
-                    refract = 10f,
-                    refractAmount = 3.5f,
-                    chromatic = false,
-                    depth = false,
-                    // ★frost 必须是 0：胶囊采样的是镜像图标 + 文字，任何模糊都在糊字
-                    //   （LiquidGlass 里 frost<=0 会整个跳过 blur）
-                    frost = 0f,
-                    // 白膜不能太厚：图标现在在胶囊**里面**，膜越厚字越淡
-                    veilAlpha = if (dark) 0.10f else 0.10f,
-                    tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
-                    tintAlpha = 0.05f,
-                    // ★同底栏本体：去掉胶囊白边（用户要求），色散仍关（防 11sp 字糊）。
-                    topHighlight = false,
-                    showShadow = false,
-                    edgeWidth = 0f,
-                    innerRim = false,  // ★去白边：胶囊那圈自绘描边也去掉
-                    // ★缩放放库的 layerBlock：连玻璃带采样内容一起缩放，
-                    //   39% 放大时字才不会被裁一半（官方 2.0.2 同款做法）
-                    layerBlock = {
-                        val s = pillScale(shapeVel.value, pressProgress)
-                        scaleX = s.first
-                        scaleY = s.second
-                    }
-                ))
         }
     }
 }
