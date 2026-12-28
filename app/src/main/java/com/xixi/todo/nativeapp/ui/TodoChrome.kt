@@ -67,11 +67,14 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -295,12 +298,15 @@ private fun topFeatherBrush(solidFraction: Float, color: Color, peak: Float = 1f
 
 /**
  * iOS 26 Liquid Glass 指示器形变：
- *   长按放大到 1.15 倍，拖动速度越快横向拉伸越明显（液态形变），纵向轻微收窄。
+ *   长按鼓起到官方 LiquidBottomTabs 的 pressedScale = 78/56 ≈ 1.39：
+ *   56dp 胶囊长到 ~78dp，上下各超出 64dp 底栏约 7dp —— 透镜必须浮出底栏框，
+ *   缩在框里就没有「玻璃透镜被捏起来」的手感。
+ *   拖动速度越快横向拉伸越明显（液态形变），纵向轻微收窄。
  */
 private fun pillScale(velocity: Float, lens: Float): Pair<Float, Float> {
-    val base = 1f + 0.15f * lens.coerceIn(0f, 1f)
-    val stretch = (velocity * 0.10f).coerceIn(-0.20f, 0.20f)
-    val squash = (velocity * 0.04f).coerceIn(-0.08f, 0.08f)
+    val base = 1f + 0.39f * lens.coerceIn(0f, 1f)
+    val stretch = (velocity * 0.12f).coerceIn(-0.22f, 0.22f)
+    val squash = (velocity * 0.05f).coerceIn(-0.10f, 0.10f)
     return (base / (1f - stretch)) to (base * (1f - squash))
 }
 
@@ -324,7 +330,6 @@ private fun RowScope.TabsItems(
     idx: Int,
     dragging: Boolean,
     dragOverIdx: Int,
-    interactive: Boolean,
     onSelect: (String) -> Unit,
     magnify: Float = 1f,
     lens: Float = 0f
@@ -348,13 +353,9 @@ private fun RowScope.TabsItems(
             targetValue = if (active) -1.5f else 0f,
             animationSpec = spring(0.6f, 700f), label = "tabLift$i")
         Box(
-            Modifier.width(tabWDp).fillMaxHeight()
-                .then(
-                    // 长按拖动松手时 clickable 可能补发一次点击：透镜还在回弹(lens>0.05)时忽略，
-                    // 避免把刚拖到的目标页又切回按下时那一格
-                    if (interactive) Modifier.safeClickable { if (lens < 0.05f) onSelect(key) }
-                    else Modifier
-                ),
+            // ★这里绝不能挂 clickable：子级在 Main pass 先消费 down，会让父 Row 的
+            //   detectDragGesturesAfterLongPress 永远收不到手势；点击统一由父 Row 处理
+            Modifier.width(tabWDp).fillMaxHeight(),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -424,24 +425,11 @@ fun BottomBar(
     val hapticView = LocalView.current
     val scope = rememberCoroutineScope()
 
-    // ★胶囊的采样源 = 页面（打底）+ 底栏玻璃本体 + 镜像图标。
-    //
-    //   ① pageBd 在最底下：它铺满全屏，胶囊往外采样时不会采到"空气"。
-    //   ② barBd 是**底栏玻璃画完之后的整块结果**（含 22dp 折射、白膜、内壁反光）。
-    //      不叠它就会出用户 2026-12-04 报的那个 bug：
-    //      「胶囊透过按钮直接透到底栏外面去了，按钮下的底栏 liquid 效果没了」——
-    //      因为胶囊整块盖在底栏上，自己却只采样裸页面，等于在玻璃上凿了个洞，
-    //      洞里的画面没弯折、没膜、没边光，跟旁边那条玻璃完全接不上。
-    //      叠上 barBd 之后，胶囊内部 = 底栏玻璃在这一格的样子，再把图标盖上去。
-    //   ③ tabsBd 镜像图标放最后，压在玻璃之上。
-    //
-    //   ★顺序必须是 page → bar → tabs：combined 是按序往上叠的，
-    //     bar 在底栏矩形内是不透明像素（能盖住 page），越界那圈是透明（露出 page），
-    //     所以胶囊边缘往外多采的那 14dp 不会出现黑边/空边。
-    val tabsBd = rememberLayerBackdrop()
+    // 透镜采样源 = 页面（打底）+ 底栏玻璃本体；图标只画可见层一份，
+    // 绝不会出现「清晰图标 + 折射图标」双影。
     val barBd = rememberLayerBackdrop()
     val pageBd = bd ?: remember { emptyBackdrop() }
-    val pillBd = rememberCombinedBackdrop(pageBd, barBd, tabsBd)
+    val pillBd = rememberCombinedBackdrop(pageBd, barBd)
 
     // ★iOS 26 Liquid Glass 悬浮胶囊：条高 64dp、pad 4dp ⇒ 指示器 56dp（圆角 28 = 真胶囊）
     val barHeight = 64.dp
@@ -451,15 +439,13 @@ fun BottomBar(
     val liveLast by rememberUpdatedState(lastIndex)
     val indicator = remember { Animatable(idx.toFloat()) }
     val lens = remember { Animatable(0f) }        // 0=浅色半透明填充，1=长按玻璃透镜
-    val panelShift = remember { Animatable(0f) }
     val shapeVel = remember { Animatable(0f) }
-    // ★拖拽期只保留一个协程 job：新事件取消旧的，避免每帧堆积多个 snap 协程
-    var dragJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var dragging by remember { mutableStateOf(false) }
     var dragPos by remember { mutableFloatStateOf(0f) }
     var dragOverIdx by remember { mutableStateOf(-1) }  // ★长按拖动经过的格子（蓝色联动）
     var smoothedVel by remember { mutableFloatStateOf(0f) }
     val velTracker = remember { VelocityTracker() }
+    var lensJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // 点击任意 tab：指示器始终用弹簧滑过去（有轻微过冲），绝不瞬间跳变。
     // 平时指示器只是浅色半透明填充，弹簧动画不触发 backdrop 重采样，开销极低。
@@ -487,8 +473,8 @@ fun BottomBar(
                     veilAlpha = if (dark) 0.30f else 0.24f,
                     tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFDCE6FF),
                     tintAlpha = 0.04f, topHighlight = true, showShadow = false,
-                    edgeWidth = 0.4f,
-                    innerRim = false   // ★去白边：添加钮也不画那圈自绘描边
+                    edgeWidth = 0.3f,   // 细高光描边；edgeWidth=0 会让库跳过整个高光节点
+                    innerRim = false
                 )
                 .safeClickable(onClickLabel = "添加待办", onClick = onAdd),
             contentAlignment = Alignment.Center
@@ -507,10 +493,6 @@ fun BottomBar(
             // ★胶囊占满一格（tabWidth）：起点已经含 padPx，再减 pad 会整体偏左 4dp
             val pillWDp = tabWDp
             val pillHDp = (barHeight - pad * 2).coerceAtLeast(0.dp)
-            val maxPanelShift = with(density) { 4.dp.toPx() }
-            val panelFraction = if (safeW.value > 0f) (panelShift.value / (safeW.value * density.density)).coerceIn(-1f, 1f) else 0f
-            val panelOffset = maxPanelShift * kotlin.math.sign(panelFraction) *
-                androidx.compose.animation.core.EaseOut.transform(kotlin.math.abs(panelFraction))
 
             // ① 悬浮胶囊底栏本体（iOS 26 Liquid Glass）：
             //   实时 backdrop blur + 轻微饱和度提升 + 顶部高光描边 + 柔和阴影，
@@ -520,7 +502,6 @@ fun BottomBar(
                 .shadow(14.dp, pillShape,
                     ambientColor = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f),
                     spotColor = Color.Black.copy(alpha = if (dark) 0.34f else 0.14f))
-                .graphicsLayer { translationX = panelOffset }
                 .liquidGlassSurface(
                     backdrop = bd, corner = 32, refract = 8f, depth = true,
                     chromatic = false,
@@ -528,35 +509,26 @@ fun BottomBar(
                     veilAlpha = 0.05f,
                     tint = if (dark) Color(0xFF9FB4E8) else Color(0xFFDCE6FF),
                     tintAlpha = 0.02f,
+                    // 规格第 1 条：顶部一道高光描边；细边 + innerRim=false，不画硬白框
                     topHighlight = true,
                     showShadow = false,   // 阴影用外层 14dp 柔和投影，避免库 24dp 方形灰影
-                    edgeWidth = 0.6f,
+                    edgeWidth = 0.4f,
                     innerRim = false,
                     exported = barBd,
                     vibrancy = true
                 ))
 
-            // ② 镜像层：录一份完全相同的图标给长按透镜采样（alpha=0，画了看不见）
-            //   ★Modifier 前缀必须与可见层一模一样（fillMaxSize().padding(pad)）
-            Row(Modifier.fillMaxSize().padding(pad)
-                .alpha(0f)
-                .layerBackdrop(tabsBd)) {
-                TabsItems(
-                    tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
-                    idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
-                    interactive = false, onSelect = onSelect,
-                    magnify = 1f + 0.15f * lens.value,
-                    lens = lens.value
-                )
-            }
-
             // ③④ 选中项下方的胶囊指示器：平时浅色半透明填充，长按交叉淡入玻璃透镜。
             //   两层常驻、链结构不变（不出残影）；缩放与速度拉伸同步作用在两层上。
+            // ★拖动期直接读同步 State（dragPos / smoothedVel），不经过协程调度：
+            //   这和松手后的 Animatable 弹簧共用同一份坐标，避免「长按挪不动胶囊」。
             val indicatorOffset = Modifier.offset {
-                IntOffset((indicator.value * tabW + padPx).roundToInt(), padPx.roundToInt())
+                IntOffset(((if (dragging) dragPos else indicator.value) * tabW + padPx).roundToInt(),
+                    padPx.roundToInt())
             }
             val indicatorScale: GraphicsLayerScope.() -> Unit = {
-                val s = pillScale(shapeVel.value, lens.value)
+                val vel = if (dragging) smoothedVel else shapeVel.value
+                val s = pillScale(vel, lens.value)
                 scaleX = s.first
                 scaleY = s.second
             }
@@ -579,13 +551,7 @@ fun BottomBar(
                                 1f to Color.White.copy(alpha = if (dark) 0.13f else 0.32f)
                             ), cornerRadius = cr
                         )
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.White.copy(alpha = if (dark) 0.34f else 0.70f),
-                                0.35f to Color.Transparent
-                            ), cornerRadius = cr,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
-                        )
+                        // ★去白框：不再画 1dp 白色描边，平时指示器只保留浅色半透明填充
                     }
                     drawContent()
                 })
@@ -601,12 +567,13 @@ fun BottomBar(
                     chromatic = false,
                     depth = false,
                     frost = 0f,
-                    veilAlpha = 0.02f,
+                    veilAlpha = 0f,
                     tint = if (dark) Color(0xFF8FA6DC) else Color(0xFFE3EBFF),
-                    tintAlpha = 0.02f,
+                    tintAlpha = 0f,
+                    // 规格第 3 条：玻璃透镜边缘有折射感 + 亮边高光；细高光边而非 1dp 白框
                     topHighlight = true,
                     showShadow = false,
-                    edgeWidth = 0.9f,
+                    edgeWidth = 0.4f,
                     innerRim = false,
                     layerBlock = indicatorScale
                 ))
@@ -614,40 +581,47 @@ fun BottomBar(
             // ⑤ 图标文字（可见的那一份）—— 画在指示器之上，长按透镜时图标轻微放大
             //   内容区 = 64dp 高 - 上下各 4dp ⇒ 56dp，与胶囊同高同 y，图标正好居中。
             Row(Modifier.fillMaxSize().padding(pad)
+                .semantics { testTag = "bottom_tabs" }
+                // 外层：点按切换（长按拖动时内层消费了位移，不会补发点击）
+                .pointerInput(tabW) {
+                    detectTapGestures { offset ->
+                        if (lens.value < 0.05f) {
+                            val i = (offset.x / tabW).toInt().coerceIn(0, liveLast)
+                            onSelect(keys[i])
+                        }
+                    }
+                }
+                // 内层：先收到未消费 down，长按后拖动指示器
                 .pointerInput(tabW) {
                 detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        // 长按生效 → 指示器放大 1.15 倍、填充变透明并显出玻璃透镜
+                    onDragStart = { startOffset ->
+                        // ★「拖这里、动那里」的根因：原来 dragPos = indicator.value（旧选中格），
+                        //   长按第 3 格时胶囊却从第 1 格出发，手指怎么拖都像在拽远处的胶囊。
+                        //   现在长按生效瞬间直接把胶囊吸到手指所在的那一格，之后 1:1 跟手。
+                        val startIdx = (startOffset.x / tabW).coerceIn(0f, liveLast.toFloat())
                         SafeTap.tap(hapticView)
                         dragging = true
-                        dragPos = indicator.value
+                        dragPos = startIdx
                         velTracker.resetTracking(); smoothedVel = 0f
-                        dragJob?.cancel()
-                        dragJob = scope.launch {
-                            lens.animateTo(1f, spring(0.72f, 520f))
-                            shapeVel.snapTo(0f)
-                        }
-                        dragOverIdx = dragPos.roundToInt().coerceIn(0, liveLast)
+                        lensJob?.cancel()
+                        lensJob = scope.launch { lens.animateTo(1f, spring(0.72f, 520f)) }
+                        dragOverIdx = startIdx.roundToInt().coerceIn(0, liveLast)
                     },
                     onDrag = { change, amount ->
                         change.consume()
                         val prevIdx = dragPos.roundToInt().coerceIn(0, liveLast)
+                        // ★1:1 跟手，只在经过格心 ±0.12 格时给极轻的吸附感（不再像原来
+                        //   每帧 0.08 全程往回拽那样「很难拖动」），配合过格触觉反馈。
                         dragPos = (dragPos + amount.x / tabW).coerceIn(0f, liveLast.toFloat())
+                        val nearest = dragPos.roundToInt().toFloat()
+                        if (kotlin.math.abs(dragPos - nearest) < 0.12f) {
+                            dragPos += (nearest - dragPos) * 0.10f
+                        }
                         try {
                             velTracker.addPosition(change.uptimeMillis, Offset(dragPos, 0f))
                             val raw = velTracker.calculateVelocity().x / liveLast.coerceAtLeast(1).toFloat()
                             smoothedVel += (raw - smoothedVel) * 0.30f
                         } catch (t: Throwable) { smoothedVel = 0f }
-                        // 慢速时给一点吸附感，快速甩动时跟随更自由
-                        if (kotlin.math.abs(smoothedVel) < 1.2f) {
-                            val nearest = dragPos.roundToInt().toFloat()
-                            dragPos += (nearest - dragPos) * 0.08f
-                        }
-                        dragJob?.cancel()
-                        dragJob = scope.launch {
-                            indicator.snapTo(dragPos)
-                            shapeVel.snapTo(smoothedVel)
-                        }
                         // 经过每个 tab 给一次轻触觉反馈
                         val newIdx = dragPos.roundToInt().coerceIn(0, liveLast)
                         if (newIdx != prevIdx) {
@@ -656,12 +630,15 @@ fun BottomBar(
                         }
                     },
                     onDragEnd = {
+                        val ni = dragPos.roundToInt().coerceIn(0, liveLast)
+                        // ★同步先退出 dragging：让 indicatorOffset 立刻切到 Animatable，
+                        //   否则协程调度前读到的是旧 dragPos，松手会跳一下。
                         dragging = false
                         dragOverIdx = -1
-                        val ni = dragPos.roundToInt().coerceIn(0, liveLast)
-                        dragJob?.cancel()
-                        dragJob = scope.launch {
-                            // 松手：弹簧吸附（轻微过冲），恢复浅色半透明填充，再切页
+                        lensJob?.cancel()
+                        scope.launch {
+                            shapeVel.snapTo(smoothedVel)
+                            indicator.snapTo(dragPos)
                             kotlinx.coroutines.joinAll(
                                 launch { lens.animateTo(0f, spring(0.68f, 420f)) },
                                 launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) },
@@ -673,12 +650,14 @@ fun BottomBar(
                     onDragCancel = {
                         dragging = false
                         dragOverIdx = -1
-                        dragJob?.cancel()
-                        dragJob = scope.launch {
+                        lensJob?.cancel()
+                        scope.launch {
+                            shapeVel.snapTo(smoothedVel)
+                            indicator.snapTo(dragPos)
                             kotlinx.coroutines.joinAll(
                                 launch { lens.animateTo(0f, spring(0.68f, 420f)) },
-                                launch { indicator.animateTo(liveIdx.toFloat(), spring(0.68f, 420f)) },
-                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) }
+                                launch { shapeVel.animateTo(0f, spring(1f, 300f, 0.001f)) },
+                                launch { indicator.animateTo(liveIdx.toFloat(), spring(0.68f, 420f)) }
                             )
                         }
                     }
@@ -687,7 +666,7 @@ fun BottomBar(
                 TabsItems(
                     tabWDp = tabWDp, keys = keys, labels = labels, icons = icons,
                     idx = idx, dragging = dragging, dragOverIdx = dragOverIdx,
-                    interactive = true, onSelect = onSelect,
+                    onSelect = onSelect,
                     lens = lens.value
                 )
             }

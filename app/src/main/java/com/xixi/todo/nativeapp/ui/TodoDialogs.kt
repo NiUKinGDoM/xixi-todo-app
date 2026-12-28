@@ -26,11 +26,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -45,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -332,25 +338,38 @@ private fun SettingSwitch(
     onToggle: () -> Unit
 ) {
     // ★iOS 26 Liquid Glass 开关：玻璃质感滑块 + 拖动拉伸形变 + 松手弹簧吸附（轻微过冲）。
-    //   progress / stretch 都在 graphicsLayer lambda 外读取，每帧重组把新值送到合成层，
-    //   避免浮层里不重绘导致圆钮停在原地。
+    //   ★「点一下不滑动」根因：之前把 tx 在 graphicsLayer lambda **外**算成普通 Float，
+    //     lambda 内没读任何 Compose State ⇒ 浮层里重组不会让 draw layer 失效，圆钮停在原地。
+    //     现在所有位移/形变都在 graphicsLayer lambda 内直接读 Animatable / State，
+    //     State 变化必然触发重绘；点击与拖动两条路径都走动画。
     val thumb = remember { Animatable(if (checked) 1f else 0f) }
     val stretch = remember { Animatable(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragProgress by remember { mutableFloatStateOf(0f) }
+    var dragStretch by remember { mutableFloatStateOf(0f) }
     val switchScope = rememberCoroutineScope()
-    val switchSpring = spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
+    val switchView = LocalView.current
+    val switchSpring = spring<Float>(dampingRatio = 0.55f, stiffness = 300f)
+    val travel = with(LocalDensity.current) { 18.dp.toPx() }
+
+    // 外部状态变化（如云同步改设置）也同步圆钮；点击时由 handleToggle 显式跑动画
     LaunchedEffect(checked) {
-        thumb.animateTo(if (checked) 1f else 0f, switchSpring)
+        if (!dragging) thumb.animateTo(if (checked) 1f else 0f, switchSpring)
     }
     val progress by thumb.asState()
-    val dragStretch by stretch.asState()
-    val travel = with(LocalDensity.current) { 18.dp.toPx() }
-    val tx = travel * progress
-    val trackColor = lerp(InkMuted.copy(alpha = 0.30f), AccentIndigo, progress)
-    val glassScaleX = 1f + dragStretch
-    val glassScaleY = 1f - dragStretch * 0.42f
+    val shownProgress = if (dragging) dragProgress else progress
+    val trackColor = lerp(InkMuted.copy(alpha = 0.30f), AccentIndigo, shownProgress)
+
+    /** 点一下必定滑过去：不依赖 LaunchedEffect 的调度时机 */
+    fun handleToggle() {
+        val next = !checked
+        switchScope.launch { thumb.animateTo(if (next) 1f else 0f, switchSpring) }
+        onToggle()
+    }
+
     Row(
         Modifier.fillMaxWidth()
-            .safeClickable(onClickLabel = title, onClick = onToggle)
+            .safeClickable(onClickLabel = title, onClick = { handleToggle() })
             .semantics(mergeDescendants = true) {
                 role = androidx.compose.ui.semantics.Role.Switch
                 stateDescription = if (checked) "已开启" else "已关闭"
@@ -373,45 +392,68 @@ private fun SettingSwitch(
             }
         }
         Spacer(Modifier.width(10.dp))
-        // 圆钮可点可拖：拖动手势消费水平位移，点击仍由 safeClickable 切换
+        // 圆钮可点可拖：整行只有 Row 上这一层 safeClickable，
+        // 滑块上绝不能再挂 clickable（会抢先消费 down，吃掉横向拖动手势）。
         Box(
             Modifier.size(44.dp, 26.dp).clip(CircleShape)
                 .background(trackColor)
-                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                 .pointerInput(travel) {
                     var startProgress = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { startProgress = thumb.value },
+                        onDragStart = {
+                            startProgress = if (dragging) dragProgress else thumb.value
+                            dragging = true
+                            dragProgress = startProgress
+                            dragStretch = 0f
+                            SafeTap.tap(switchView)
+                        },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            switchScope.launch {
-                                thumb.snapTo((startProgress + dragAmount / travel).coerceIn(0f, 1f))
-                                // 拖得越快横向拉伸越明显
-                                stretch.snapTo((kotlin.math.abs(dragAmount) * 0.014f).coerceIn(0f, 0.26f))
-                            }
+                            // 同步 State：滑块立即跟手，拖得越快横向拉伸越明显
+                            dragProgress = (startProgress + dragAmount / travel).coerceIn(0f, 1f)
+                            dragStretch = (kotlin.math.abs(dragAmount) * 0.022f).coerceIn(0f, 0.30f)
                         },
                         onDragEnd = {
-                            val wantOn = thumb.value >= 0.5f
+                            val wantOn = dragProgress >= 0.5f
+                            // ★同步先清 dragging，保证随后 onToggle 触发的 LaunchedEffect(checked)
+                            //   不会被 if (!dragging) 跳过
+                            dragging = false
                             switchScope.launch {
+                                thumb.snapTo(dragProgress)
+                                stretch.snapTo(dragStretch)
                                 stretch.animateTo(0f, switchSpring)
                                 thumb.animateTo(if (wantOn) 1f else 0f, switchSpring)
                             }
                             if (wantOn != checked) onToggle()
                         },
                         onDragCancel = {
+                            dragging = false
                             switchScope.launch {
+                                thumb.snapTo(dragProgress)
+                                stretch.snapTo(dragStretch)
                                 stretch.animateTo(0f, switchSpring)
                                 thumb.animateTo(if (checked) 1f else 0f, switchSpring)
                             }
                         }
                     )
                 }
-                .safeClickable(onClickLabel = title, onClick = onToggle)
                 .padding(3.dp)
         ) {
             // 玻璃质感滑块：渐变白 + 顶部高光 + 柔和阴影，低版本自动保持半透明纯色外观
+            // ★「点一下不滑动 / 拖着不跟手」最终根因：graphicsLayer 的 translationX 在这个
+            //   设置浮层里不生效（实测轨道颜色变了、圆钮纹丝不动）。底栏指示器跟手靠的是
+            //   Modifier.offset { IntOffset }，这里换成完全同一套机制，实测生效；
+            //   graphicsLayer 只保留拉伸形变。
             Box(
-                Modifier.size(20.dp).clip(CircleShape)
+                Modifier.size(20.dp)
+                    .offset {
+                        IntOffset(
+                            (travel * (if (dragging) dragProgress else thumb.value)).roundToInt(),
+                            0
+                        )
+                    }
+                    .clip(CircleShape)
+                    .semantics { testTag = "switch_thumb_$title" }
                     .shadow(3.dp, CircleShape,
                         ambientColor = Color.Black.copy(alpha = 0.12f),
                         spotColor = Color.Black.copy(alpha = 0.18f))
@@ -420,11 +462,10 @@ private fun SettingSwitch(
                         0.55f to Color.White.copy(alpha = 0.88f),
                         1f to Color(0xFFE7EEFF).copy(alpha = 0.94f)
                     ))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.9f), CircleShape)
                     .graphicsLayer {
-                        translationX = tx
-                        scaleX = glassScaleX
-                        scaleY = glassScaleY
+                        val st = if (dragging) dragStretch else stretch.value
+                        scaleX = 1f + st
+                        scaleY = 1f - st * 0.42f
                     }
             )
         }

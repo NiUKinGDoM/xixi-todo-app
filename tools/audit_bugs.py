@@ -39,25 +39,24 @@ filepaths = read(FILEPATHS)
 manifest = read(MANIFEST)
 build = read(BUILD)
 
-# ══ 底栏结构（2026-12-04 定版：镜像层 + combined 采样，胶囊里能看到被折射的图标文字）══
-# 历史坑：镜像层几何写成 height(barHeight-pad*2) 贴顶，比可见层高 4dp，
-# 采样逐像素对齐 → 整体错位 → 看起来"只折射上半截"。十几轮调参都调不掉。
-# 现在镜像层和可见层共用同一个 TabsItems + 同一条 Modifier 前缀，几何由构造保证一致。
-# 下面这些规则就是钉死这件事。
+# ══ 底栏结构（2026-12-28 iOS 26 Liquid Glass：指示器在图标之下，长按变玻璃透镜）══
+# 历史坑：曾经用镜像层采样图标，长按透镜里出现「清晰图标 + 折射图标」双影；
+# 现在图标始终只画可见层一份，透镜只采样 page + bar，绝无双影。
+# 手势坑：clickable 在 Main pass 先消费 down，拖动检测必须放内层；
+# 拖动期位置与形变由同步 State 驱动，不走协程 snapTo。
 bar_body = ""
 i = chrome.find("fun BottomBar(")
 if i > 0:
     j = chrome.find("\n}\n", i)
     bar_body = chrome[i:j if j > 0 else len(chrome)]
 
-check("底栏有镜像层（tabsBd + layerBackdrop）",
-      "val tabsBd = rememberLayerBackdrop()" in bar_body
-      and ".layerBackdrop(tabsBd)" in bar_body,
-      "没有镜像层 ⇒ 胶囊里折射不到图标文字")
+check("底栏不录镜像图标（避免长按出现双份名称与图标）",
+      "tabsBd" not in bar_body and "rememberLayerBackdrop()" in bar_body,
+      "还有镜像层 ⇒ 长按会出现两份图标文字")
 
-check("胶囊采样 combined（页面 + 镜像）",
+check("透镜采样 combined（页面 + 底栏玻璃）",
       "rememberCombinedBackdrop(" in bar_body and "backdrop = pillBd" in bar_body,
-      "胶囊还在采样纯页面 ⇒ 图标不进胶囊")
+      "透镜还在采样纯页面 ⇒ 边缘折射与底栏接不上")
 
 # ══ 胶囊必须采样「底栏玻璃本体」（2026-12-04 用户报的坑）══════════
 # 症状：「胶囊透过按钮透过了底栏，直接就透明过去了，按钮下的底栏 liquid 效果没了」
@@ -68,9 +67,9 @@ check("底栏玻璃导出 barBd 供胶囊采样（exported = barBd）",
       "exported = barBd" in bar_body,
       "没导出 ⇒ 胶囊采不到玻璃，选中格会像挖了个洞")
 
-check("胶囊采样三层 combined（page + bar + tabs）",
-      bool(re.search(r"rememberCombinedBackdrop\(\s*pageBd\s*,\s*barBd\s*,\s*tabsBd\s*\)", bar_body)),
-      "缺 barBd ⇒ 胶囊内部没有底栏玻璃，跟旁边断层")
+check("透镜采样两层 combined（page + bar）",
+      bool(re.search(r"rememberCombinedBackdrop\(\s*pageBd\s*,\s*barBd\s*\)", bar_body)),
+      "缺 barBd ⇒ 透镜内部没有底栏玻璃，跟旁边断层")
 
 # ★血泪：layerBackdrop 套在 drawBackdrop 外面录到的是空图层（drawBackdrop 自带离屏），
 #   表现就是"改了跟没改一样"。必须走库自己的 exported 通道。
@@ -79,40 +78,45 @@ check("不许用 layerBackdrop(barBd) 套玻璃本体",
               if not ln.lstrip().startswith("//")),
       "drawBackdrop 外层套 layerBackdrop 录不到内容 ⇒ 白改")
 
-# ★几何一致：镜像层与可见层必须都从同一条 Modifier 前缀开始
-same_prefix = bar_body.count("Modifier.fillMaxSize().padding(pad)")
-check("镜像层与可见层几何同源（两处都用 fillMaxSize().padding(pad)）",
-      same_prefix >= 2,
-      "只找到 %d 处 ⇒ 镜像层尺寸和可见层不一致，采样必然错位" % same_prefix)
+# ★指示器与可见图标层几何同源：同一 tabW / padPx 对齐
+same_geometry = "indicator.value) * tabW + padPx" in bar_body and "Modifier.fillMaxSize().padding(pad)" in bar_body
+check("指示器与可见图标层几何同源",
+      same_geometry,
+      "指示器与图标坐标基准不一致 ⇒ 胶囊会偏位")
 
-# ★alpha(0) 必须在 layerBackdrop 外层，否则录进去的内容也是透明的
-check("镜像层 alpha(0f) 在 layerBackdrop 之前",
-      bool(re.search(r"\.alpha\(0f\)\s*\n\s*\.layerBackdrop\(tabsBd\)", bar_body)),
-      "顺序反了 ⇒ 录到的是全透明，胶囊里看不到图标")
+# ★拖动期必须由同步 State 驱动，不能每次 drag 都 cancel+launch 协程 snapTo
+check("长按拖动由同步 State 驱动（不靠协程 snap）",
+      "if (dragging) dragPos else indicator.value" in bar_body
+      and "if (dragging) smoothedVel else shapeVel.value" in bar_body,
+      "拖动期走协程 snapTo 会被后续事件取消 ⇒ 胶囊挪不动")
 
-check("镜像层与可见层共用 TabsItems（不允许各写一份）",
-      chrome.count("private fun RowScope.TabsItems(") == 1 and bar_body.count("TabsItems(") == 2,
-      "镜像层和可见层各写一遍 ⇒ 迟早写歪")
+# ★长按透镜淡入、浅色半透明填充淡出
+check("长按透镜淡入、浅色填充淡出",
+      "alpha = 1f - lens.value" in bar_body and "alpha = lens.value" in bar_body,
+      "两层没有交叉淡入淡出 ⇒ 长按看不到透镜")
 
-check("镜像层不挂交互（interactive = false）",
-      "interactive = false" in bar_body,
-      "alpha(0) 的节点照样吃触摸 ⇒ 会双份响应")
+check("图标文字只画一份（TabsItems 只调用一次）",
+      chrome.count("private fun RowScope.TabsItems(") == 1 and bar_body.count("TabsItems(") == 1,
+      "TabsItems 画了两遍 ⇒ 长按出现双份图标文字")
 
-check("镜像层放大（magnify > 1f，胶囊里的图标才像被玻璃放大）",
-      "magnify = 1." in bar_body,
-      "magnify=1 ⇒ 胶囊里和外面一样大，看着像贴在玻璃上")
+check("底栏点击与长按拖动分层共存、子级不抢手势",
+      "detectTapGestures" in bar_body and "detectDragGesturesAfterLongPress" in bar_body
+      and "interactive" not in bar_body,
+      "子级 clickable 会先消费 down ⇒ 长按拖不动")
 
-pill_pos = bar_body.find("// ④ 选中胶囊")
-icon_pos = bar_body.find("// ② 图标文字")
-mirror_pos = bar_body.find("// ③ 镜像层")
-check("胶囊画在图标与镜像层之后（盖在图标之上）",
-      pill_pos > mirror_pos > icon_pos > 0,
-      "pill=%d mirror=%d icon=%d" % (pill_pos, mirror_pos, icon_pos))
+check("长按时可见图标轻微放大（iconScale 随 lens）",
+      "1.18f + 0.10f * lens" in chrome,
+      "长按透镜下图标没有放大")
 
-pill_area = bar_body[pill_pos:] if pill_pos > 0 else ""
-check("胶囊用 liquidGlassSurface 真折射（不是自绘 glassPill）",
-      "liquidGlassSurface(" in pill_area and "glassPill(" not in bar_body,
-      "胶囊退回自绘 ⇒ 没有真实折射")
+indicator_pos = bar_body.find("// ③④ 选中项下方")
+icon_pos = bar_body.find("// ⑤ 图标文字")
+lens_area = bar_body[bar_body.find("// ④ 长按"):] if "// ④ 长按" in bar_body else ""
+check("指示器画在图标之下，长按透镜用真折射",
+      indicator_pos > 0 and icon_pos > indicator_pos
+      and "liquidGlassSurface(" in lens_area and "glassPill(" not in bar_body,
+      "indicator=%d icon=%d" % (indicator_pos, icon_pos))
+
+pill_area = lens_area
 
 # 胶囊里装的是图标文字：任何模糊都在糊字，必须 frost=0（LiquidGlass 里 frost<=0 直接跳过 blur）
 check("胶囊 frost = 0（否则镜像图标文字被糊）",
@@ -142,11 +146,11 @@ check("胶囊是真胶囊（corner 28 = 56dp 高的一半）",
       "圆角不等于高度一半 ⇒ 看着像长方形")
 check("胶囊高度 = 条高 - 上下 pad",
       "val pillHDp = (barHeight - pad * 2)" in chrome)
-# 2026-12-07 用户拍板恢复官方 1.39 放大手感；真正的防 bug 点是缩放走 layerBlock
-# （库内部绘制层），让采样内容跟着一起缩放，否则字会被裁一半。越出底栏是用户接受的手感。
-check("按压放大恢复官方 1.39 且走 layerBlock",
-      "1f + 0.39f * press" in chrome and "layerBlock = {" in chrome,
-      "放大必须走 layerBlock，否则胶囊里的图标文字不跟着缩放、会被裁一半")
+# 2026-12-28 iOS 26 规格：长按鼓起到官方 1.39 倍（56dp→78dp，上下各超出 64dp 底栏约 7dp）；
+# 缩放走 layerBlock 让玻璃连采样内容一起缩放
+check("长按鼓起 1.39 倍超出底栏框且走 layerBlock",
+      "0.39f * lens" in chrome and "layerBlock = indicatorScale" in chrome,
+      "放大必须走 layerBlock，否则透镜里的画面会被裁一半")
 
 # ── 4. 更新源必须有 raw 直连 ───────────────────────────────
 # 事故 2026-12-04：删掉 raw 只剩 jsDelivr 三节点，缓存污染后用户收不到更新。

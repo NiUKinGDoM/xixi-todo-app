@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.5.4**（versionCode 59）
-- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=59 → `1.0.5.4`）
+- 当前版本：**v1.0.5.5**（versionCode 60）
+- 四段式版本号：末位由 `app/build.gradle.kts` 的 `vc % 11` 推导（vc=60 → `1.0.5.5`）
 
 ## 下载与安装
 
@@ -116,6 +116,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.5.5
+- **修复**：长按底栏「拖这里动那里、很难拖动」（长按瞬间吸到手指所在格 + 去掉慢速吸附阻尼，1:1 跟手）；长按胶囊缩在底栏框内（恢复官方 1.39 倍鼓起，56dp→78dp，上下各超出底栏约 7dp）；长按出现两份名称与图标（移除镜像图标采样层）；开关「点一下不滑动」（graphicsLayer 的 translationX 在设置浮层里不生效，改用 Modifier.offset { IntOffset } 位移 + 点击显式跑弹簧动画 + 删掉滑块残留的第二层 clickable）
+- **优化**：底栏与长按玻璃透镜保留顶部高光/亮边高光，改用 0.3~0.4dp 细高光描边去掉 1dp 硬白框；长按鼓起 1.39 倍超出底栏框，过格心增加轻微吸附感；速度拉伸与弹簧吸附均可正常触发；修复静态巡检假阳性
 
 ### v1.0.5.4
 - **新增**：底栏改 iOS 26 Liquid Glass 悬浮胶囊（实时模糊 + 增艳 + 顶部高光描边 + 柔和阴影，低版本降级半透明纯色）；长按指示器放大 1.15 倍变玻璃透镜，拖动随速度拉伸、过 tab 吸附与触觉反馈，松手弹簧吸附

@@ -11,6 +11,15 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.5.5", "2026-12-28",
+            fixed = listOf(
+                "长按底栏「拖这里、动那里、很难拖动」：onDragStart 原来把胶囊起点设成旧选中格，现改为长按瞬间吸到手指所在格并去掉慢速吸附阻尼，1:1 跟手",
+                "长按胶囊缩在底栏框内：恢复官方 1.39 倍鼓起（56dp→78dp），上下各超出 64dp 底栏约 7dp",
+                "长按底栏出现两份名称和图标：移除镜像图标采样层，透镜只采样页面与底栏玻璃，图标只画一份",
+                "设置开关「点一下不滑动」：graphicsLayer 的 translationX 在设置浮层里不生效（实测轨道变色但圆钮不动）；改用与底栏指示器同一套 Modifier.offset { IntOffset } 位移机制，点击显式跑弹簧动画，并删掉滑块残留的第二层 safeClickable"),
+            optimized = listOf(
+                "底栏与长按玻璃透镜保留顶部高光/亮边高光，改用 0.3~0.4dp 细高光描边并去掉 1dp 硬白框；长按鼓起 1.39 倍超出底栏框；过格心增加轻微吸附感与触觉反馈",
+                "速度拉伸与弹簧吸附现均可正常触发；修复静态巡检对开关代码的假阳性检查")),
         VersionNote("v1.0.5.4", "2026-12-28",
             added = listOf(
                 "底栏改为 iOS 26 Liquid Glass 悬浮胶囊：实时 backdrop blur + 轻微饱和度提升 + 顶部高光描边 + 柔和阴影，内容从底栏下方滚动穿过时透出（低版本降级半透明纯色）",
