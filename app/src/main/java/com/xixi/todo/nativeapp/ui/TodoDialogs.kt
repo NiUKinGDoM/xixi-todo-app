@@ -638,6 +638,8 @@ fun SettingsDialog(
     onBatteryWhitelist: () -> Unit = {},
     onCardView: (Boolean) -> Unit = {},
     onCategoryOn: (Boolean) -> Unit = {},
+    onAddAutoSide: (Boolean) -> Unit = {},
+    onAddLockLeft: (Boolean) -> Unit = {},
     categories: List<CategoryDef> = Categories.DEFAULT,
     onOpenCategories: () -> Unit = {},
     onCategoriesSynced: () -> Unit = {},
@@ -646,6 +648,8 @@ fun SettingsDialog(
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
     var hapticOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_HAPTIC, true)) }
+    var addAutoSide by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, true)) }
+    var addLockLeft by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, false)) }
     // 视图设置：卡片视图 + 分类功能（两个独立开关）
     var cardViewOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CARD_VIEW, false)) }
     var categoryOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CATEGORY_ON, true)) }
@@ -950,6 +954,33 @@ fun SettingsDialog(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 )
+                SettingSwitch("自动变化位置", "跟随拇指触摸习惯换到顺手一侧",
+                    addAutoSide, TodoIcon.ALL) {
+                    val currentLeft = if (addAutoSide)
+                        Prefs.getString(ctx, Prefs.KEY_ADD_SIDE_AUTO, "right") == "left"
+                    else addLockLeft
+                    addAutoSide = !addAutoSide
+                    Prefs.setBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, addAutoSide)
+                    // 关自动时锁住当前所在侧，避免突然跳回默认右侧
+                    if (!addAutoSide) {
+                        addLockLeft = currentLeft
+                        Prefs.setBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, currentLeft)
+                    }
+                    onAddAutoSide(addAutoSide)
+                    AppToast.show(if (addAutoSide) "添加钮已跟随握持习惯" else "已锁定在当前一侧")
+                }
+                SettingSwitch("锁定在左侧", "关闭自动时生效：开=左侧，关=右侧",
+                    addLockLeft, TodoIcon.PIN) {
+                    addLockLeft = !addLockLeft
+                    Prefs.setBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, addLockLeft)
+                    if (addAutoSide) {
+                        addAutoSide = false
+                        Prefs.setBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, false)
+                        onAddAutoSide(false)
+                    }
+                    onAddLockLeft(addLockLeft)
+                    AppToast.show(if (addLockLeft) "添加按钮已锁定在左侧" else "添加按钮已锁定在右侧")
+                }
                 SettingSwitch("震动反馈", "点击与长按的轻震提示", hapticOn, TodoIcon.CHECK) {
                     hapticOn = !hapticOn
                     Prefs.setBool(ctx, Prefs.KEY_HAPTIC, hapticOn)

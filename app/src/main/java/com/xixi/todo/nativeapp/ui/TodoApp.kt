@@ -164,6 +164,18 @@ fun TodoApp(
     }
     // ★2026-12-24 卡片视图：设置中独立开关，关闭时完整保留原 Liquid 界面与四段底栏
     var cardViewOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CARD_VIEW, false)) }
+    // ★2026-12-30 添加钮与底栏并排、按拇指热区左右换边（自动开关 + 锁定侧开关）
+    var addAutoSide by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, true)) }
+    var addLockLeft by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, false)) }
+    var autoAddSide by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_ADD_SIDE_AUTO, "right")) }
+    val addOnLeft = if (addAutoSide) autoAddSide == "left" else addLockLeft
+    val handDetectedRef = rememberUpdatedState { detected: String ->
+        if (Prefs.getBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, true) &&
+            Prefs.getString(ctx, Prefs.KEY_ADD_SIDE_AUTO, "right") != detected) {
+            autoAddSide = detected
+            Prefs.setString(ctx, Prefs.KEY_ADD_SIDE_AUTO, detected)
+        }
+    }
     var cardTab by remember { mutableStateOf("star") }
     val cardLazyState = androidx.compose.foundation.lazy.rememberLazyListState()
     // ★滚动期间或弹窗打开时冻结极光动画：避免 contentBackdrop 每帧重录导致
@@ -766,7 +778,7 @@ fun TodoApp(
                         compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                     }
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize().observeHandBias { handDetectedRef.value(it) }) {
                         // 屏幕背景：不画光斑（交给下面会流动的 AuroraLayer，否则叠两层太亮）
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawTodoBackground(isDark, spots = false)
@@ -931,9 +943,9 @@ fun TodoApp(
                     },
                     onAdd = { pendingAddCategory = ""; pendingAddDue = ""; showAdd = true },
                     onSettings = { showSettings = true },
-                    hideAddButton = showAdd || editing != null || showSettings
-                        || showCategoryManager || showGuide || showUpdate != null
-                        || showChangelog || showRename || detailTodo != null,
+                    addOnLeft = addOnLeft,
+                    // 弹窗打开时添加钮保持可见（不再隐藏）
+                    hideAddButton = false,
                     keys = if (cardViewOn) listOf("star", "plan", "done")
                            else listOf("all", "pending", "overdue", "done"),
                     labels = if (cardViewOn) listOf("星标", "计划", "已完成")
@@ -949,10 +961,12 @@ fun TodoApp(
                     seconds = undoSeconds,
                     dark = isDark,
                     onUndo = { undoDelete() },
-                    // ★放到悬浮添加钮左侧同一水平带（添加钮 52dp、右边距 21dp），紧凑条不挡底栏
-                    modifier = Modifier.align(Alignment.BottomEnd)
+                    // ★添加钮与底栏并排后，撤销条浮在底栏上方 12dp，随添加钮左右镜像
+                    modifier = Modifier
+                        .align(if (addOnLeft) Alignment.BottomStart else Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = 84.dp, bottom = 114.dp)
+                        .then(if (addOnLeft) Modifier.padding(start = 64.dp, bottom = 84.dp)
+                              else Modifier.padding(end = 64.dp, bottom = 84.dp))
                 )
             }
         }
@@ -1117,6 +1131,8 @@ fun TodoApp(
                     deleteTodos(todos.filter { it.done }.map { it.id }.toSet())
                 }
             },
+            onAddAutoSide = { addAutoSide = it },
+            onAddLockLeft = { addLockLeft = it },
             onReminderChanged = {
                 com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, todos)
             },

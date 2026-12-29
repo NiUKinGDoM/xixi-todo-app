@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -69,6 +70,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
@@ -131,8 +133,10 @@ fun MiuixGlassBottomBar(
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
-    /** 弹窗打开时隐藏悬浮添加钮，避免从弹窗边缘透出 */
+    /** 弹窗打开时隐藏添加钮，避免从弹窗边缘透出 */
     hideAddButton: Boolean = false,
+    /** 添加钮与底栏并排同一排、独立玻璃圆；true=左侧（左手握持），false=右侧（右手握持） */
+    addOnLeft: Boolean = false,
     modifier: Modifier = Modifier,
     dark: Boolean = false,
     keys: List<String> = listOf("all", "pending", "overdue", "done"),
@@ -148,6 +152,9 @@ fun MiuixGlassBottomBar(
     // prism_ui：_barHeight 62 / _barPadding 4 / _edgeMargin 21
     val barHeight = 62.dp
     val pad = 4.dp
+    // 添加钮与底栏并排同一排、同高齐平：底栏缩窄让出 addSize + addGap，圆钮仍是独立玻璃体
+    val addSize = barHeight
+    val addGap = 8.dp
     val pillShape = CircleShape
     val containerColor = if (dark) Color(0xFF302B2D).copy(alpha = 0.34f)
                          else Color(0xFFF4F4F4).copy(alpha = 0.36f)
@@ -264,12 +271,49 @@ fun MiuixGlassBottomBar(
         }
     } else null
 
-    Box(modifier = modifier.fillMaxWidth().navigationBarsPadding()
+    // 添加钮左右换边：0f=右侧（右手），1f=左侧（左手）；底栏同步让位平移
+    val sideProgress = remember { Animatable(if (addOnLeft) 1f else 0f) }
+    var sideInitialized by remember { mutableStateOf(false) }
+    LaunchedEffect(addOnLeft) {
+        if (!sideInitialized) {
+            sideInitialized = true
+            sideProgress.snapTo(if (addOnLeft) 1f else 0f)
+        } else {
+            SafeTap.tap(hapticView)
+            sideProgress.animateTo(
+                targetValue = if (addOnLeft) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 320f)
+            )
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().navigationBarsPadding()
         .padding(horizontal = 30.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart) {
-        // 悬浮添加钮：适当上移，留出与底栏的呼吸空间
+        // 底栏缩窄让出「圆钮 + 间隙」，两者同一排；各自独立玻璃体，不共用胶囊
+        val barWidth = (maxWidth - addSize - addGap).coerceAtLeast(0.dp)
+        val addSizePx = with(density) { addSize.toPx() }
+        val addTravelPx = (with(density) { maxWidth.toPx() } - addSizePx).coerceAtLeast(0f)
+        val barShiftPx = with(density) { (addSize + addGap).toPx() }
+        val addCenterYPx = with(density) { ((barHeight - addSize) / 2f).toPx().roundToInt() }
+        val sideTarget = if (addOnLeft) 1f else 0f
+
+        // 添加钮：与底栏并排同一排、垂直居中，独立液态玻璃圆
         Box(
-            Modifier.align(Alignment.TopEnd).offset(y = (-78).dp).zIndex(2f).size(52.dp)
+            Modifier.align(Alignment.TopStart)
+                .offset {
+                    IntOffset(
+                        ((1f - sideProgress.value) * addTravelPx).roundToInt(),
+                        addCenterYPx
+                    )
+                }
+                .zIndex(2f).size(addSize)
+                .graphicsLayer {
+                    // 绘制期读 State：滑动中轻微鼓起，零重组
+                    val bulge = 1f + 0.07f * (abs(sideProgress.value - sideTarget) * 4f)
+                        .fastCoerceIn(0f, 1f)
+                    scaleX = bulge; scaleY = bulge
+                }
                 .alpha(if (hideAddButton) 0f else 1f)
                 .dropShadow(pillShape, Shadow(
                     radius = 16.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 6.dp),
@@ -290,17 +334,18 @@ fun MiuixGlassBottomBar(
         ) {
             TodoIcon(TodoIcon.ADD, "添加",
                 tint = if (dark) Color(0xFFC7D2FE) else AccentIndigo,
-                modifier = Modifier.size(26.dp))
+                modifier = Modifier.size(28.dp))
         }
 
         Row(
             modifier = Modifier
+                .width(barWidth)
                 .onSizeChanged { size ->
                     totalWidthPx = size.width.toFloat()
                     tabWidthPx = ((totalWidthPx - with(density) { pad.toPx() * 2 }) / keys.size)
                         .coerceAtLeast(0f)
                 }
-                .graphicsLayer { translationX = panelOffset }
+                .graphicsLayer { translationX = panelOffset + sideProgress.value * barShiftPx }
                 // prism_ui dockShadows：24dp@(0,8) + 3dp@(0,1)
                 .dropShadow(pillShape, Shadow(
                     radius = 24.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
@@ -365,10 +410,11 @@ fun MiuixGlassBottomBar(
             ) {
                 Row(
                     modifier = Modifier
+                        .width(barWidth)
                         .clearAndSetSemantics {}
                         .alpha(0f)
                         .layerBackdrop(tabsBackdrop)
-                        .graphicsLayer { translationX = panelOffset }
+                        .graphicsLayer { translationX = panelOffset + sideProgress.value * barShiftPx }
                         .drawBackdrop(
                             backdrop = backdrop, shape = { pillShape },
                             effects = {
@@ -406,7 +452,7 @@ fun MiuixGlassBottomBar(
                     .padding(horizontal = pad)
                     .graphicsLayer {
                         val progressOffset = dampedDrag.value * tabWidthPx
-                        translationX = progressOffset + panelOffset
+                        translationX = progressOffset + panelOffset + sideProgress.value * barShiftPx
                     }
                     .drawBackdrop(
                         backdrop = combinedBackdrop,

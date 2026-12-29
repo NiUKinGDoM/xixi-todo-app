@@ -217,8 +217,9 @@ check("撤销浮层与底栏同源 Miuix 液态玻璃（真胶囊 + vibrancy + b
       and ".innerShadow(shape = shape)" in _mb
       and "drawRoundRect(color = accent.copy(alpha = 0.90f)" in _mb
       and "Modifier.height(38.dp).clip(CircleShape)" in _mb)
-check("撤销浮层位于添加按钮左侧并留足间距（不与 + 碰撞）",
-      "UndoGlassBanner(" in _app and "padding(end = 84.dp, bottom = 114.dp)" in _app
+check("撤销浮层随添加钮左右镜像并浮在底栏上方（不与 + 碰撞）",
+      "UndoGlassBanner(" in _app and "bottom = 84.dp" in _app
+      and "if (addOnLeft) Alignment.BottomStart else Alignment.BottomEnd" in _app
       and "UndoSnackbar" not in _app)
 check("普通视图与卡片视图共用 SwipeActionBox 判定",
       "fun SwipeActionBox(" in _screens
@@ -257,6 +258,15 @@ check("保持方框风格（2026-12-30 用户要求不统一圆角，恢复方�
       "fun RoundCheckBox(" in _screens and "fun RoundSelectBox(" in _screens
       and "CornerRadius(5.dp.toPx()" in _screens
       and "const val BUTTON = 12" in read(UI / "theme/Design.kt"))
+check("添加钮与底栏并排同排、压缩让位且换边动画零重组",
+      "BoxWithConstraints(" in _mb and "(maxWidth - addSize - addGap)" in _mb
+      and "sideProgress.value * barShiftPx" in _mb
+      and "spring(dampingRatio = 0.72f, stiffness = 320f)" in _mb
+      and "observeHandBias" in _app
+      and "KEY_ADD_AUTO_SIDE" in read(SRC / "data" / "Prefs.kt")
+      and "KEY_ADD_LOCK_LEFT" in read(SRC / "data" / "Prefs.kt")
+      and _mb.count(".width(barWidth)") >= 2
+      and "hideAddButton = false" in _app)
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

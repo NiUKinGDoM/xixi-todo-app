@@ -37,6 +37,10 @@ object Prefs {
     const val KEY_REMIND_LEAD = "remind_lead_minutes"     // 0 / 5 / 15 / 30 / 60
     const val KEY_MORNING_REPORT = "morning_report_on"    // 每日晨报，默认开
     const val KEY_MORNING_TIME = "morning_report_time"    // "HH:mm"，默认 "08:00"
+    // ★2026-12-30 添加按钮位置：与底栏并排同一排、独立玻璃圆，按握持习惯左右换边
+    const val KEY_ADD_AUTO_SIDE = "add_auto_side"          // 自动变化位置开关（默认开）
+    const val KEY_ADD_LOCK_LEFT = "add_lock_left"          // 锁定侧：false=右侧 / true=左侧
+    const val KEY_ADD_SIDE_AUTO = "add_side_auto"          // 自动判定记住的左右："right" | "left"
 
     // ★2026-11-05 同步状态（对齐 web 的 showSyncStatusModal）：
     //   上次同步时间 / 结果 / 做了什么。写这三条是为了让「同步状态」弹窗有内容可显示 ——
