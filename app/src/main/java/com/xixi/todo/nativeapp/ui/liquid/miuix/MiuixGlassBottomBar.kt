@@ -131,6 +131,8 @@ fun MiuixGlassBottomBar(
     onSelect: (String) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit,
+    /** 弹窗打开时隐藏悬浮添加钮，避免从弹窗边缘透出 */
+    hideAddButton: Boolean = false,
     modifier: Modifier = Modifier,
     dark: Boolean = false,
     keys: List<String> = listOf("all", "pending", "overdue", "done"),
@@ -265,9 +267,10 @@ fun MiuixGlassBottomBar(
     Box(modifier = modifier.fillMaxWidth().navigationBarsPadding()
         .padding(horizontal = 30.dp, vertical = 10.dp),
         contentAlignment = Alignment.CenterStart) {
-        // 悬浮添加钮
+        // 悬浮添加钮：适当上移，留出与底栏的呼吸空间
         Box(
-            Modifier.align(Alignment.TopEnd).offset(y = (-62).dp).zIndex(2f).size(52.dp)
+            Modifier.align(Alignment.TopEnd).offset(y = (-78).dp).zIndex(2f).size(52.dp)
+                .alpha(if (hideAddButton) 0f else 1f)
                 .dropShadow(pillShape, Shadow(
                     radius = 16.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 6.dp),
                     color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
@@ -457,13 +460,20 @@ fun MiuixGlassBottomBar(
 }
 
 @Composable
-private fun Modifier.safeClickableAdd(onClick: () -> Unit): Modifier = this.clickable(
-    onClickLabel = "添加待办",
-    indication = null,
-    interactionSource = androidx.compose.runtime.remember {
-        androidx.compose.foundation.interaction.MutableInteractionSource()
+private fun Modifier.safeClickableAdd(onClick: () -> Unit): Modifier {
+    // ★所有悬浮按钮统一震动反馈（受「震动反馈」开关控制）
+    val view = androidx.compose.ui.platform.LocalView.current
+    return this.clickable(
+        onClickLabel = "添加待办",
+        indication = null,
+        interactionSource = androidx.compose.runtime.remember {
+            androidx.compose.foundation.interaction.MutableInteractionSource()
+        }
+    ) {
+        SafeTap.tap(view)
+        SafeTap.run { onClick() }
     }
-) { SafeTap.run { onClick() } }
+}
 
 /**
  * 删除撤销操作条 —— 与底栏同源的 Miuix 液态玻璃（v1.0.5.8 重做）。
@@ -517,7 +527,7 @@ fun UndoGlassBanner(
         Box(
             modifier = Modifier
                 // 紧凑胶囊：与添加钮同高水平对齐，宽度自适应但不喧宾夺主
-                .widthIn(min = 232.dp, max = 272.dp)
+                .widthIn(min = 190.dp, max = 216.dp)
                 .height(52.dp)
                 .dropShadow(shape, Shadow(
                     radius = 28.dp, offset = DpOffset(0.dp, 10.dp),

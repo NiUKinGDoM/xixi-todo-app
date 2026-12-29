@@ -109,7 +109,13 @@ fun AddDialog(
     parentTitle: String = "",
     /** 可归属的大项（未完成、本身不是分项）；选一个即把新待办建成它的分项 */
     parents: List<Todo> = emptyList(),
-    initialParentId: String = ""
+    initialParentId: String = "",
+    /** 当前输入是总任务，点「＋ 添加分项」时：先建总任务，再进入给它加分项的模式 */
+    onAddWithSubtask: (String, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
+    /** 外部请求进入的分项归属（如刚创建完总任务） */
+    intentParentId: String = "",
+    /** 分项模式下保存一条后保持弹窗打开，支持连续添加多个分项 */
+    onAddSubtaskKeepOpen: (String) -> Unit = {}
 ) {
     var text by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
@@ -128,6 +134,15 @@ fun AddDialog(
     var parentId by remember { mutableStateOf(initialParentId) }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
+    LaunchedEffect(intentParentId) {
+        // 从「输入总任务 → 点＋添加分项」切过来时，清空总任务文字并进入分项模式
+        if (intentParentId.isNotBlank() && intentParentId != parentId) {
+            parentId = intentParentId
+            text = ""
+            showPicker = false
+            showRepeat = false
+        }
+    }
 
     if (showRepeat) {
         RepeatPickerDialog(REPEAT_LABELS, REPEATS.indexOf(repeat),
@@ -156,7 +171,7 @@ fun AddDialog(
 
             if (parents.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                FieldLabel("添加分项（可选）")
+                FieldLabel("＋ 添加分项（可选，选中后只填内容）")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -230,20 +245,49 @@ fun AddDialog(
 
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.weight(1f)) { GlassButton("取消", onClick = onDismiss) }
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    GlassButton("保存", primary = true, onClick = {
+                Box(Modifier.weight(0.78f)) {
+                    GlassButton(if (isSub) "完成" else "取消", onClick = onDismiss)
+                }
+                Spacer(Modifier.width(8.dp))
+                if (!isSub) {
+                    // ★上面输完总任务后点「＋ 添加分项」：先建总任务，再直接给这个总任务加子任务
+                    Box(Modifier.weight(1.24f)) {
+                        GlassButton("＋ 添加分项", onClick = {
+                            if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
+                            val q = com.xixi.todo.nativeapp.data.QuickInput.parse(
+                                text, categories = categories.map { it.name }
+                            )
+                            onAddWithSubtask(
+                                q.title,
+                                q.priority.ifBlank { priority },
+                                q.due.ifBlank { due.trim() },
+                                q.time.ifBlank { time.trim() },
+                                if (q.repeat.isNotBlank()) q.repeat else repeat,
+                                note.trim(),
+                                if (categoryOn) q.category.ifBlank { category } else ""
+                            )
+                        })
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+                Box(Modifier.weight(if (isSub) 1.6f else 1.02f)) {
+                    GlassButton(if (isSub) "继续添加" else "保存", primary = true, onClick = {
                         if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
                         // ★与桌面 addTodo 一致：先做自然语言解析；分项只取解析出的标题，其余继承大项
                         val q = com.xixi.todo.nativeapp.data.QuickInput.parse(
                             text, categories = categories.map { it.name }
                         )
                         if (chosen != null) {
-                            onAdd(
-                                q.title, chosen.priority, chosen.due, chosen.time,
-                                chosen.repeat, "", chosen.category, chosen.id
-                            )
+                            if (isSub) {
+                                // ★连续添加分项：保存后不清空弹窗，只清内容，可继续加下一条
+                                onAddSubtaskKeepOpen(q.title)
+                                text = ""
+                            } else {
+                                onAdd(
+                                    q.title, chosen.priority, chosen.due, chosen.time,
+                                    chosen.repeat, "", chosen.category, chosen.id
+                                )
+                            }
                         } else {
                             onAdd(
                                 q.title,

@@ -931,6 +931,9 @@ fun TodoApp(
                     },
                     onAdd = { pendingAddCategory = ""; pendingAddDue = ""; showAdd = true },
                     onSettings = { showSettings = true },
+                    hideAddButton = showAdd || editing != null || showSettings
+                        || showCategoryManager || showGuide || showUpdate != null
+                        || showChangelog || showRename || detailTodo != null,
                     keys = if (cardViewOn) listOf("star", "plan", "done")
                            else listOf("all", "pending", "overdue", "done"),
                     labels = if (cardViewOn) listOf("星标", "计划", "已完成")
@@ -949,7 +952,7 @@ fun TodoApp(
                     // ★放到悬浮添加钮左侧同一水平带（添加钮 52dp、右边距 21dp），紧凑条不挡底栏
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(end = 108.dp, bottom = 90.dp)
+                        .padding(end = 84.dp, bottom = 114.dp)
                 )
             }
         }
@@ -1027,6 +1030,41 @@ fun TodoApp(
             parentTitle = pendingAddParentTitle,
             parents = todos.filter { it.parentId.isBlank() && !it.done },
             initialParentId = pendingAddParent,
+            intentParentId = pendingAddParent,
+            // ★总任务输入完点「＋ 添加分项」：先建总任务，再切到该总任务的分项模式
+            onAddWithSubtask = { title, priority, due, time, repeat, note, category ->
+                val newId = "t" + System.currentTimeMillis().toString(36) +
+                    (Math.random() * 1e6).toInt().toString()
+                todos.add(0, Todo(
+                    id = newId, title = title, priority = priority,
+                    due = due, time = time, repeat = repeat, note = note,
+                    category = if (categoryOn) category else "",
+                    parentId = ""
+                ))
+                persist()
+                pendingAddParent = newId
+                pendingAddParentTitle = title
+                pendingAddCategory = if (categoryOn) category else ""
+                pendingAddDue = due
+                AppToast.show("已建总任务，继续添加分项")
+            },
+            // ★分项模式连续添加：保存一条后弹窗保持打开，可继续添加下一条分项
+            onAddSubtaskKeepOpen = { title ->
+                val parent = todos.firstOrNull { it.id == pendingAddParent }
+                if (parent != null) {
+                    todos.add(0, Todo(
+                        id = "t" + System.currentTimeMillis().toString(36) +
+                            (Math.random() * 1e6).toInt().toString(),
+                        title = title, priority = parent.priority,
+                        due = parent.due, time = parent.time,
+                        repeat = parent.repeat, note = "",
+                        category = parent.category,
+                        parentId = parent.id
+                    ))
+                    persist()
+                    AppToast.show("已添加分项，可继续添加")
+                }
+            },
             onAdd = { title, priority, due, time, repeat, note, category, pickedParentId ->
                 // 弹窗内选择的大项优先；未选时兼容从详情「添加分项」进入的预置归属
                 val parentId = pickedParentId.ifBlank { pendingAddParent }

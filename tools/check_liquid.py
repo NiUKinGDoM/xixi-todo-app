@@ -218,7 +218,7 @@ check("撤销浮层与底栏同源 Miuix 液态玻璃（真胶囊 + vibrancy + b
       and "drawRoundRect(color = accent.copy(alpha = 0.90f)" in _mb
       and "Modifier.height(38.dp).clip(CircleShape)" in _mb)
 check("撤销浮层位于添加按钮左侧并留足间距（不与 + 碰撞）",
-      "UndoGlassBanner(" in _app and "padding(end = 108.dp, bottom = 90.dp)" in _app
+      "UndoGlassBanner(" in _app and "padding(end = 84.dp, bottom = 114.dp)" in _app
       and "UndoSnackbar" not in _app)
 check("普通视图与卡片视图共用 SwipeActionBox 判定",
       "fun SwipeActionBox(" in _screens
