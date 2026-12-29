@@ -1,8 +1,16 @@
 package com.xixi.todo.nativeapp.ui.liquid.miuix
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,10 +26,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,22 +49,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.lerp
 import com.xixi.todo.nativeapp.ui.SafeTap
 import com.xixi.todo.nativeapp.ui.TodoIcon
 import com.xixi.todo.nativeapp.ui.theme.AccentIndigo
 import com.xixi.todo.nativeapp.ui.theme.Ink
+import com.xixi.todo.nativeapp.ui.theme.InkSecondary
 import com.xixi.todo.nativeapp.ui.theme.Type
 import kotlinx.coroutines.launch
 import kotlin.math.sign
@@ -434,3 +456,192 @@ private fun Modifier.safeClickableAdd(onClick: () -> Unit): Modifier = this.clic
         androidx.compose.foundation.interaction.MutableInteractionSource()
     }
 ) { SafeTap.run { onClick() } }
+
+/**
+ * 删除撤销操作条 —— 与底栏同源的 Miuix 液态玻璃（v1.0.5.8 重做）。
+ *
+ * 用户否定了原先的深色小胶囊（「太小气、不符合设计语言」）：
+ *   · 宽度与底栏对齐（左右 30dp 边距）、圆角 26dp 与卡片同语汇
+ *   · 同一套 vibrancy + blur(4dp) + lens(20dp) + 双层投影 + EdgeStroke 高光
+ *   · 左侧撤销圆章 + 主/副文案 + 右侧「撤销」胶囊按钮 + 底部倒计时进度线
+ *   · 进出场淡入上滑，不弹确认框、不阻断操作
+ */
+@Composable
+fun UndoGlassBanner(
+    visible: Boolean,
+    text: String,
+    seconds: Int,
+    totalSeconds: Int = 5,
+    dark: Boolean,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val backdrop = LocalMiuixContentBackdrop.current
+    val hapticView = androidx.compose.ui.platform.LocalView.current
+    val shape = RoundedCornerShape(24.dp)
+    val accent = AccentIndigo
+    val secondary = InkSecondary
+    // 更通透的玻璃薄白膜：表面填充压低，让真实折射/增艳透出来，而不是深色胶片
+    val containerColor = if (dark) Color(0xFF302B2D).copy(alpha = 0.18f)
+                         else Color(0xFFF4F4F4).copy(alpha = 0.22f)
+    val sheen = Brush.verticalGradient(
+        listOf(
+            if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.30f),
+            Color.Transparent
+        )
+    )
+    val progress by animateFloatAsState(
+        targetValue = (seconds.toFloat() / totalSeconds.coerceAtLeast(1)).fastCoerceIn(0f, 1f),
+        animationSpec = tween(900), label = "undoProgress"
+    )
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(220)) + slideInVertically(tween(280)) { it / 2 },
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 2 },
+        modifier = modifier.zIndex(3f)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp)
+                .dropShadow(shape, Shadow(
+                    radius = 24.dp, offset = DpOffset(0.dp, 8.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
+                .dropShadow(shape, Shadow(
+                    radius = 3.dp, offset = DpOffset(0.dp, 1.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
+                .then(
+                    if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+                        backdrop = backdrop, shape = { shape },
+                        effects = {
+                            vibrancy(if (dark) 1.925f else 2.1f)
+                            blur(4.dp.toPx(), 4.dp.toPx())
+                            lens(
+                                refractionHeight = 28.dp.toPx(),
+                                refractionAmount = 28.dp.toPx(),
+                                depthEffect = true,
+                                chromaticAberration = 0.35f
+                            )
+                        },
+                        onDrawSurface = {
+                            drawRect(containerColor)
+                            drawRect(sheen, alpha = 0.55f)
+                        },
+                        onDrawFront = {
+                            drawEdgeStroke(shape = shape, stroke = pillSpecular, alpha = 1f)
+                        }
+                    ) else Modifier.background(containerColor, shape)
+                )
+                .innerShadow(shape = shape) {
+                    InnerShadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.18f), alpha = 0.8f)
+                }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(34.dp).clip(CircleShape)
+                        .then(
+                            if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+                                backdrop = backdrop, shape = { CircleShape },
+                                effects = {
+                                    vibrancy(1.8f)
+                                    blur(2.dp.toPx(), 2.dp.toPx())
+                                    lens(refractionHeight = 10.dp.toPx(), refractionAmount = 10.dp.toPx(),
+                                        depthEffect = true, chromaticAberration = 0.2f)
+                                },
+                                onDrawSurface = {
+                                    drawRect(accent.copy(alpha = if (dark) 0.20f else 0.14f))
+                                },
+                                onDrawFront = {
+                                    drawEdgeStroke(shape = CircleShape, stroke = pillSpecular, alpha = 0.8f)
+                                }
+                            ) else Modifier.background(accent.copy(alpha = 0.18f), CircleShape)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(Modifier.size(20.dp)) {
+                        val u = size.minDimension / 24f
+                        val st = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val arrow = Path().apply {
+                            moveTo(9f * u, 14f * u); lineTo(4f * u, 9f * u); lineTo(9f * u, 4f * u)
+                        }
+                        drawPath(arrow, accent, style = st)
+                        val tail = Path().apply {
+                            moveTo(4f * u, 9f * u); lineTo(14.5f * u, 9f * u)
+                            arcTo(
+                                rect = androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 20f * u, 20f * u),
+                                startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false
+                            )
+                            lineTo(11f * u, 20f * u)
+                        }
+                        drawPath(tail, accent, style = st)
+                    }
+                }
+                Spacer(Modifier.width(11.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(1.dp))
+                    Text("${seconds} 秒内可撤销", color = InkSecondary, fontSize = 11.sp, maxLines = 1)
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.height(38.dp).clip(CircleShape)
+                        .then(
+                            if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
+                                backdrop = backdrop, shape = { CircleShape },
+                                effects = {
+                                    vibrancy(1.9f)
+                                    blur(2.dp.toPx(), 2.dp.toPx())
+                                    lens(refractionHeight = 14.dp.toPx(), refractionAmount = 14.dp.toPx(),
+                                        depthEffect = true, chromaticAberration = 0.25f)
+                                },
+                                onDrawSurface = {
+                                    drawRect(if (dark) Color.White.copy(alpha = 0.16f)
+                                             else Color.White.copy(alpha = 0.40f))
+                                    drawRect(sheen, alpha = 0.45f)
+                                },
+                                onDrawFront = {
+                                    drawEdgeStroke(shape = CircleShape, stroke = pillSpecular, alpha = 0.95f)
+                                }
+                            ) else Modifier.background(
+                                if (dark) Color(0xFF6366F1).copy(alpha = 0.34f)
+                                else AccentIndigo.copy(alpha = 0.20f), CircleShape)
+                        )
+                        .safeClickableUndo {
+                            SafeTap.tap(hapticView)
+                            onUndo()
+                        }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("撤销", color = Ink,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+            Canvas(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 5.dp).height(2.5.dp)
+            ) {
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = secondary.copy(alpha = 0.18f), size = size, cornerRadius = r)
+                if (progress > 0.01f) {
+                    drawRoundRect(color = accent.copy(alpha = 0.85f),
+                        size = Size(size.width * progress, size.height), cornerRadius = r)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.safeClickableUndo(onClick: () -> Unit): Modifier = this.clickable(
+    onClickLabel = "撤销删除",
+    indication = null,
+    interactionSource = androidx.compose.runtime.remember {
+        androidx.compose.foundation.interaction.MutableInteractionSource()
+    }
+) { SafeTap.run("撤销删除", onClick) }

@@ -1,8 +1,13 @@
 package com.xixi.todo.nativeapp.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateTo
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,7 +50,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -64,6 +72,8 @@ import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
 import com.xixi.todo.nativeapp.ui.theme.Palette
 import com.xixi.todo.nativeapp.ui.theme.Radii
 import com.xixi.todo.nativeapp.ui.theme.Type
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -267,13 +277,20 @@ private fun CardTaskLine(
 ) {
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
     val cs = todo.cardStyle()
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (multiSelect && selected) Modifier.flatCard(veil = 0.75f, dark = LocalIsDark.current)
-            else Modifier)
-            .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 7.dp else 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    // 左滑删除 / 右滑完成 / 长按多选：与普通视图共用 SwipeActionBox 判定
+    SwipeActionBox(
+        todo = todo,
+        enabled = !multiSelect,
+        onDelete = { cb.delete(todo) },
+        onToggle = { cb.toggle(todo) }
+    ) { swiping, swipeConsumedClick ->
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (multiSelect && selected) Modifier.flatCard(veil = 0.75f, dark = LocalIsDark.current)
+                else Modifier)
+                .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 7.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         if (multiSelect) {
             androidx.compose.material3.Checkbox(
                 checked = selected, onCheckedChange = { cb.toggleSelect(todo.id) },
@@ -294,8 +311,9 @@ private fun CardTaskLine(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.safeCombinedClickable(
                     onLongClickLabel = "进入多选",
-                    onLongClick = if (multiSelect) null else ({ cb.enterMulti(todo.id) }),
-                    onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) }) else ({ cb.detail(todo) })
+                    onLongClick = if (multiSelect) null else ({ if (!swiping) cb.enterMulti(todo.id) }),
+                    onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
+                              else ({ if (!swipeConsumedClick && !swiping) cb.detail(todo) })
                 )
             )
             val hasDate = dateTag != DateTag.NONE && isValidDate(todo.due)
@@ -349,6 +367,7 @@ private fun CardTaskLine(
         if (!multiSelect) {
             Spacer(Modifier.width(4.dp))
             StarMark(todo.pinned) { cb.pin(todo) }
+        }
         }
     }
 }

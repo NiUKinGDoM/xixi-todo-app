@@ -27,6 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import com.xixi.todo.nativeapp.data.ReminderReceiver
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -530,7 +532,8 @@ fun SettingsDialog(
     onCategoryOn: (Boolean) -> Unit = {},
     categories: List<CategoryDef> = Categories.DEFAULT,
     onOpenCategories: () -> Unit = {},
-    onCategoriesSynced: () -> Unit = {}
+    onCategoriesSynced: () -> Unit = {},
+    onReminderChanged: () -> Unit = {}
 ) {
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
@@ -871,6 +874,11 @@ fun SettingsDialog(
             }
 
             SettingSection("提醒", TodoIcon.OVERDUE) {
+                var leadMinutes by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_REMIND_LEAD, 0)) }
+                var morningOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_MORNING_REPORT, true)) }
+                var morningTime by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_MORNING_TIME, "08:00")) }
+                var showLeadPicker by remember { mutableStateOf(false) }
+                var showMorningPicker by remember { mutableStateOf(false) }
                 SettingAction(
                     "通知权限",
                     if (notifState.first) notifState.second else "到点弹横幅通知，避免漏提醒",
@@ -896,6 +904,91 @@ fun SettingsDialog(
                 ) {
                     onBatteryWhitelist()
                     batteryIgnored = ReminderScheduler.isIgnoringBatteryOptimizations(ctx)
+                }
+                SettingSwitch("每日晨报", "每天提醒当天有几项任务要完成",
+                    morningOn, TodoIcon.OVERDUE) {
+                    morningOn = !morningOn
+                    Prefs.setBool(ctx, Prefs.KEY_MORNING_REPORT, morningOn)
+                    onReminderChanged()
+                }
+                SettingAction("晨报时间", "当前 $morningTime 推送晨报", TodoIcon.TODAY,
+                    badge = morningTime) { showMorningPicker = true }
+                SettingAction("提前提醒",
+                    if (leadMinutes == 0) "到点提醒" else "提前 $leadMinutes 分钟提醒",
+                    TodoIcon.OVERDUE,
+                    badge = if (leadMinutes == 0) "0 分" else "$leadMinutes 分") {
+                    showLeadPicker = true
+                }
+                SettingAction("测试提醒", "5 秒后弹一条测试通知，确认横幅可用",
+                    TodoIcon.CHECK) {
+                    try {
+                        val am = ctx.getSystemService(android.app.AlarmManager::class.java)
+                        val pi = android.app.PendingIntent.getBroadcast(
+                            ctx, 99997,
+                            android.content.Intent(ctx, ReminderReceiver::class.java)
+                                .apply { action = ReminderScheduler.ACTION_TEST },
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+                                android.app.PendingIntent.FLAG_IMMUTABLE
+                        )
+                        am?.setExact(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                            android.os.SystemClock.elapsedRealtime() + 5000, pi)
+                        AppToast.show("5 秒后弹测试通知")
+                    } catch (t: Throwable) { AppToast.show("测试提醒失败") }
+                }
+                if (showLeadPicker) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showLeadPicker = false },
+                        title = { Text("提前提醒", color = Ink, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column {
+                                listOf(0, 5, 15, 30, 60).forEach { m ->
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            leadMinutes = m
+                                            Prefs.setInt(ctx, Prefs.KEY_REMIND_LEAD, m)
+                                            onReminderChanged()
+                                            showLeadPicker = false
+                                        }
+                                    ) {
+                                        Text(if (m == 0) "到点提醒" else "提前 $m 分钟",
+                                            color = if (m == leadMinutes) AccentIndigo else Ink)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { showLeadPicker = false }) {
+                                Text("关闭", color = InkMuted)
+                            }
+                        }
+                    )
+                }
+                if (showMorningPicker) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { showMorningPicker = false },
+                        title = { Text("每日晨报时间", color = Ink, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column {
+                                listOf("07:00", "07:30", "08:00", "08:30", "09:00").forEach { tm ->
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            morningTime = tm
+                                            Prefs.setString(ctx, Prefs.KEY_MORNING_TIME, tm)
+                                            onReminderChanged()
+                                            showMorningPicker = false
+                                        }
+                                    ) {
+                                        Text(tm, color = if (tm == morningTime) AccentIndigo else Ink)
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { showMorningPicker = false }) {
+                                Text("关闭", color = InkMuted)
+                            }
+                        }
+                    )
                 }
             }
 

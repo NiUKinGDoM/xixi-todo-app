@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.5.7",
-  "version": "1.0.5.7",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.5.7/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.5.7/xixi-todo-android.apk",
-  "notes": "【修复】\n- 卡片视图底栏失效：DampedDragAnimation 的手势 key 从 Unit 改为实例本身，切换 4 格→3 格时手势重新绑定；回调读格宽/状态走 rememberUpdatedState，切换视图后同步胶囊位置\n- 底栏滑动震动失效：SafeTap.appContext 从未注入，导致 SafeTap.tap(null) 静默不震、异常兜底提示也弹不出来；现于 MainActivity 注入全局 Context，底栏直接传 LocalView，长按生效与每跨过一格均触发轻触觉反馈（受设置页「震动反馈」开关控制）\n- 拖动高亮与震动点滞后：改用手指实时目标格计算，不再读滞后的 targetValue\n【优化】\n- 底栏视觉定型为 v1.0.5.5 认可的液态玻璃样式，卡片视图与普通视图共用同一底栏；开关点击滑移与拖动拉伸保持",
-  "published": "2026-12-28T21:16:00",
-  "versionCode": 62,
-  "date": "2026-12-28"
+  "tag": "v1.0.5.8",
+  "version": "1.0.5.8",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.5.8/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.5.8/xixi-todo-android.apk",
+  "notes": "【新增】\n- 长按直接拖动排序：按住 280ms 即可拉住移动，不再弹多选或额外界面；顺序写入 order 并与电脑端互通\n- 提醒增强、提前提醒分钟数与每日晨报：设置页可配置，通知栏支持一键完成\n- GitHub Actions CI：静态巡检 + Debug 编译自动运行，巡检扩充 5 条交互守卫\n【优化】\n- 删除撤销改为与底栏同源的 Miuix 液态玻璃宽幅操作条，抬到添加按钮上方不碰撞，带倒计时进度线与玻璃撤销按钮\n【修复】\n- 左滑右滑判定：普通视图与卡片视图统一手势，收紧斜向误判、抬手补记最终位置与速度甩动，快速滑动不再误开详情弹窗\n- 卡片视图补全行内左滑删除 / 右滑完成 / 长按多选手势",
+  "published": "2026-12-29T23:05:00",
+  "versionCode": 63,
+  "date": "2026-12-29"
 }

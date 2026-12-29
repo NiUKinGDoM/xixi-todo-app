@@ -24,9 +24,23 @@ android {
         //   第三段 = (vc / 11) % 11
         //   第二段 = (vc / 121) % 11
         //   每段 0~10 共 11 个值，满 10 进位 ⇒ 1.0.0.3 → 1.0.0.4 … 1.0.10.10 → 1.1.0.0
-        val vc = 62
+        val vc = 63
         versionCode = vc
         versionName = "1.${(vc / 121) % 11}.${(vc / 11) % 11}.${vc % 11}"
+    }
+
+    signingConfigs {
+        create("release") {
+            // ★正式版签名：密码读本机 ~/.gradle/gradle.properties（或 CI Secrets），
+            //   不写进仓库；debug 签名只用于本地调试，不再发布
+            val ksFile = rootProject.file("xixi-todo-release.jks")
+            if (ksFile.exists()) {
+                storeFile = ksFile
+                storePassword = (project.findProperty("XIXI_RELEASE_STORE_PASSWORD") as String?) ?: ""
+                keyAlias = "xixi-todo"
+                keyPassword = (project.findProperty("XIXI_RELEASE_KEY_PASSWORD") as String?) ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -38,7 +52,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

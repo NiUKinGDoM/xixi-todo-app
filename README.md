@@ -210,3 +210,31 @@ app/src/main/java/com/xixi/todo/nativeapp/
 
 更早版本见 [Releases](https://github.com/NiUKinGDoM/xixi-todo-app/releases)；
 App 内「设置 → 更新日志」有从第一版起的完整折叠版历史。
+
+## 底栏液态玻璃实现与移植经验（v1.0.5.7 定型）
+
+供移植到其他 Compose 项目复用。以下参数与源码**完全一致**，是本版用户确认定型的视觉与交互。
+
+### 文件与依赖
+- 依赖 `top.yukonga.miuix.kmp:miuix-blur` / `miuix-material` 0.9.5-rc06；`minSdk 24` 配 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"`（API<33 自动降级半透明纯色）。
+- 源码集中 `app/src/main/java/com/xixi/todo/nativeapp/ui/liquid/miuix/`：`MiuixGlassBottomBar.kt`、`DampedDragAnimation.kt`、`Lens.kt`、`CombinedBackdrop.kt`、`InnerShadow.kt`、`Vibrancy.kt`、`InteractiveHighlight.kt`、`MiuixBackdropHost.kt`；配合 `ui/SafeTap.kt` 与 `MainActivity.kt` 的 Context 注入。
+- FlSpeak `prism_ui` 是 Flutter/Dart 库，`shaders/liquid_glass.frag` 依赖 `liquid_glass_capture.dart` 的预模糊 atlas 与 `uCurves` 超椭圆映射，不能单独塞进 Compose AGSL（强接会出条纹/扇形错位）；Compose 侧用 Miuix + compose-miuix-ui 同源管线，参数对齐 `prism_ui`。
+
+### 定型参数（与源码一致）
+| 项 | 值 |
+|---|---|
+| 条高 / 内距 / 边距 | 62dp / 4dp / 左右 30dp、底 10dp；`pillShape = CircleShape` |
+| 底栏本体 | `vibrancy()` + `blur(4.dp.toPx(), 4.dp.toPx())` + `lens(20dp, 20dp)`；薄白膜 `containerColor` = `0xFFF4F4F4` α0.36(亮) / `0xFF302B2D` α0.34(暗) |
+| 阴影 / 高光 | 24dp@(0,8) α.08(暗.24) + 3dp@(0,1) α.04(暗.12)；`pillSpecular` α0.35、`drawEdgeStroke(alpha = pressProgress)` |
+| 镜像层 | `alpha(0)` + `layerBackdrop(tabsBackdrop)` + `drawBackdrop(backdrop, vibrancy(), blur(4dp), containerColor)`，放大 1.16 倍、accent 色 |
+| 透镜采样 | `combinedBackdrop(backdrop, tabsBackdrop)`；平时浅色半透明填充 `0.26`(亮)/`0.12`(暗) 随 `1-progress` 淡出 |
+| 长按透镜 | `pressedScale = 78f/56f`（1.39 倍）；`lens(11.2×progress, 14×progress, depthEffect=true, chromaticAberration=0.5×progress)`；`endShade=0.045` + `innerShadow(8dp)` |
+| 速度形变 | `scaleX /= 1 - clamp(velocity*0.75, -0.2, 0.2)`，`scaleY *= 1 - clamp(velocity*0.25, -0.2, 0.2)` |
+
+### 手势与震动（本版修复点）
+- `DampedDragAnimation.modifier` 用 `pointerInput(this)` 而非 `pointerInput(Unit)`；回调读 `tabWidthPx/totalWidthPx/currentIndex/keys` 走 `rememberUpdatedState`，`LaunchedEffect(idx, keys)` 同步胶囊位置。否则 4 格切 3 格时手势仍绑旧实例（旧 `valueRange`/格宽）⇒ 卡片视图底栏失效。
+- `SafeTap.appContext` 必须在 `MainActivity.onCreate` 注入，否则 `SafeTap.tap(null)` 静默不震、异常兜底提示也弹不出；底栏传 `LocalView.current`，长按生效与每跨过一格各震一次（受 `Prefs.KEY_HAPTIC` 控制），高亮与震动点用手指实时目标格而非滞后 `targetValue`。
+- 设置浮层里 `graphicsLayer { translationX }` 不触发重绘（轨道变色但圆钮不动），圆钮位移用 `Modifier.offset { IntOffset }`；拖动手势置于 `safeClickable` 内层。
+
+### 验证
+用 Android 模拟器硬件 GPU（`-gpu host`，swiftshader 会崩）+ `input motionevent` 模拟长按拖动，抓平时/长按/拖动/松手四态原尺寸放大帧，分别验证普通视图与卡片视图。

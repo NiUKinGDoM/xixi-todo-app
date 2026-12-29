@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -24,13 +26,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
@@ -57,6 +65,7 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.xixi.todo.nativeapp.ui.liquid.LocalLiquidBackdrop
 import com.xixi.todo.nativeapp.ui.theme.InkSecondary
 import com.xixi.todo.nativeapp.ui.theme.LocalIsDark
+import com.xixi.todo.nativeapp.ui.theme.Type
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,7 +124,12 @@ fun TodoApp(
     var editing by remember { mutableStateOf<Todo?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<Todo?>(null) }
+    // 删除撤销：不弹确认框，删完立刻在底部弹 5 秒小条，可一键恢复（含原索引）
+    var undoBatch by remember { mutableStateOf<List<Pair<Int, Todo>>?>(null) }
+    var undoLabel by remember { mutableStateOf("") }
+    var undoSeconds by remember { mutableIntStateOf(5) }
+    val undoScope = rememberCoroutineScope()
+    var undoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var showGuide by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var detailTodo by remember { mutableStateOf<Todo?>(null) }   // 点卡片看详情（只读）
@@ -317,6 +331,65 @@ fun TodoApp(
     }
 
     /** 分类定义改动后防抖 2 秒同步到云端；与 todos.json 各自时间戳、互不覆盖。 */
+    /** 删除并记下原位置，5 秒内可通过撤销小条恢复；不弹确认框 */
+    fun deleteTodos(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val removed = mutableListOf<Pair<Int, Todo>>()
+        val it = todos.iterator()
+        var idx = 0
+        while (it.hasNext()) {
+            val t = it.next()
+            if (t.id in ids) {
+                removed.add(idx to t)
+                it.remove()
+            } else idx++
+        }
+        if (removed.isEmpty()) return
+        persist()
+        undoBatch = removed
+        undoLabel = if (removed.size == 1)
+            "已删除「${removed[0].second.title.take(12)}」"
+        else "已删除 ${removed.size} 项"
+        undoSeconds = 5
+        undoJob?.cancel()
+        undoJob = undoScope.launch {
+            for (s in 5 downTo 1) {
+                undoSeconds = s
+                delay(1000)
+            }
+            undoBatch = null
+        }
+    }
+
+    fun undoDelete() {
+        val batch = undoBatch ?: return
+        undoJob?.cancel()
+        batch.sortedBy { it.first }.forEach { (i, t) ->
+            todos.add(i.coerceAtMost(todos.size), t)
+        }
+        undoBatch = null
+        persist()
+        AppToast.show("已恢复")
+    }
+
+    /** 长按拖拽排序：把当前视图顺序写进每条的 order，与桌面 app.js 的 order 字段互通 */
+    fun reorderTodos(visibleIds: List<String>) {
+        if (visibleIds.size < 2) return
+        val inView = visibleIds.toSet()
+        val rest = todos.filter { it.id !in inView }.map { it.id }
+        val rank = (visibleIds + rest).mapIndexed { i, id -> id to i }.toMap()
+        var changed = false
+        for (i in todos.indices) {
+            val t = todos[i]
+            val o = rank[t.id] ?: continue
+            if (t.order != o) {
+                todos[i] = t.copy(order = o)
+                changed = true
+            }
+        }
+        if (changed) persist()
+    }
+
     fun persistCategories() {
         categoryPushJob?.cancel()
         scope.launch {
@@ -563,7 +636,7 @@ fun TodoApp(
     val cardToggleRef = rememberUpdatedState({ t: Todo -> toggleDone(t) })
     val cardPinRef = rememberUpdatedState({ t: Todo -> togglePin(t) })
     val cardEditRef = rememberUpdatedState({ t: Todo -> editing = t })
-    val cardDeleteRef = rememberUpdatedState({ t: Todo -> confirmDelete = t })
+    val cardDeleteRef = rememberUpdatedState({ t: Todo -> deleteTodos(setOf(t.id)) })
     val cardDetailRef = rememberUpdatedState({ t: Todo -> detailTodo = t })
     val cardToggleSelectRef = rememberUpdatedState({ id: String ->
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
@@ -701,7 +774,7 @@ fun TodoApp(
                                 }
                             },
                             onEdit = { editing = it },
-                            onDelete = { confirmDelete = it },
+                            onDelete = { deleteTodos(setOf(it.id)) },
                             onDetail = { detailTodo = it },
                             onAdd = { showAdd = true },
                             onSettings = { showSettings = true },
@@ -713,7 +786,8 @@ fun TodoApp(
                             onEnterMulti = { id ->
                                 multiSelect = true
                                 selectedIds = setOf(id)
-                            }
+                            },
+                            onReorder = { ids -> reorderTodos(ids) }
                         )
                         }
                     }
@@ -758,7 +832,7 @@ fun TodoApp(
                         },
                         onDelete = {
                             val n = selectedIds.size
-                            todos.removeAll { it.id in selectedIds }
+                            deleteTodos(selectedIds)
                             persist(); multiSelect = false; selectedIds = emptySet()
                             AppToast.show("已删除 $n 项")
                         },
@@ -808,6 +882,17 @@ fun TodoApp(
                             else listOf(TodoIcon.ALL, TodoIcon.PENDING, TodoIcon.OVERDUE, TodoIcon.DONE),
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
+                // 删除撤销玻璃操作条：抬到添加按钮上方，不弹确认框，5 秒内一键恢复
+                com.xixi.todo.nativeapp.ui.liquid.miuix.UndoGlassBanner(
+                    visible = undoBatch != null,
+                    text = undoLabel,
+                    seconds = undoSeconds,
+                    dark = isDark,
+                    onUndo = { undoDelete() },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 152.dp, start = 30.dp, end = 30.dp)
+                )
             }
         }
     }
@@ -821,7 +906,7 @@ fun TodoApp(
             todo,
             onClose = { detailTodo = null },
             onEdit = { editing = it; detailTodo = null },
-            onDelete = { confirmDelete = it; detailTodo = null }
+            onDelete = { deleteTodos(setOf(it.id)); detailTodo = null }
         )
     }
     // 更新提示
@@ -890,22 +975,7 @@ fun TodoApp(
                 editing = null
                 AppToast.show("已保存")
             },
-            onDelete = { confirmDelete = todo; editing = null }
-        )
-    }
-    confirmDelete?.let { todo ->
-        GlassConfirm(
-            title = "删除待办",
-            message = "确定删除「${todo.title.take(24)}」？删了就找不回来了。",
-            confirmText = "删除",
-            danger = true,
-            onConfirm = {
-                todos.removeAll { it.id == todo.id }
-                persist()
-                confirmDelete = null
-                AppToast.show("已删除")
-            },
-            onCancel = { confirmDelete = null }
+            onDelete = { deleteTodos(setOf(todo.id)); editing = null }
         )
     }
     if (showSettings) {
@@ -918,10 +988,11 @@ fun TodoApp(
                 if (n == 0) {
                     AppToast.show("没有已完成的待办")
                 } else {
-                    todos.removeAll { it.done }
-                    persist()
-                    AppToast.show("已清除 $n 项")
+                    deleteTodos(todos.filter { it.done }.map { it.id }.toSet())
                 }
+            },
+            onReminderChanged = {
+                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, todos)
             },
             onSynced = { list, updatedAt ->
                 // ★2026-12-11：手动下载会替换整份数据，先取消还在排队的 push，

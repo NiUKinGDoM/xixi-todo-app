@@ -33,6 +33,10 @@ object Prefs {
     const val KEY_RECORDS_VIEW = "records_view_list"          // 记录页 true=列表 / false=山册
     // ★2026-11-04 每页条数（对齐 Web 的 RemoteConfig pageSize：5~50，默认 10）
     const val KEY_PAGE_SIZE = "page_size"
+    // ★提醒增强（2026-12-29）：提前提醒分钟数 / 每日晨报开关与时间
+    const val KEY_REMIND_LEAD = "remind_lead_minutes"     // 0 / 5 / 15 / 30 / 60
+    const val KEY_MORNING_REPORT = "morning_report_on"    // 每日晨报，默认开
+    const val KEY_MORNING_TIME = "morning_report_time"    // "HH:mm"，默认 "08:00"
 
     // ★2026-11-05 同步状态（对齐 web 的 showSyncStatusModal）：
     //   上次同步时间 / 结果 / 做了什么。写这三条是为了让「同步状态」弹窗有内容可显示 ——

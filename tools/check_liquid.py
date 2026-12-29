@@ -205,6 +205,32 @@ check("FlSpeak 双层阴影 + 1.39 倍鼓起 + 镜像采样",
       and "layerBackdrop(tabsBackdrop)" in _mb
       and "rememberCombinedBackdrop(backdrop, tabsBackdrop)" in _mb)
 
+# 2026-12-29 删除撤销玻璃操作条 + 左右滑判定 + 长按拖拽排序
+_app = read(UI / "TodoApp.kt")
+_screens = read(UI / "TodoScreens.kt")
+_card = read(UI / "CardView.kt")
+check("撤销浮层与底栏同源 Miuix 液态玻璃（vibrancy + blur + lens + innerShadow）",
+      "fun UndoGlassBanner(" in _mb and "vibrancy(if (dark) 1.925f else 2.1f)" in _mb
+      and "refractionHeight = 28.dp.toPx()" in _mb
+      and "drawEdgeStroke(shape = shape, stroke = pillSpecular, alpha = 1f)" in _mb
+      and ".innerShadow(shape = shape)" in _mb)
+check("撤销浮层抬到添加按钮上方（bottom 152dp，不与 + 碰撞）",
+      "UndoGlassBanner(" in _app and "padding(bottom = 152.dp" in _app
+      and "UndoSnackbar" not in _app)
+check("普通视图与卡片视图共用 SwipeActionBox 判定",
+      "fun SwipeActionBox(" in _screens
+      and _screens.count("SwipeActionBox(") >= 2
+      and "SwipeActionBox(" in _card
+      and "kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f" in _screens)
+check("左右滑抬手补记最终位置 + 速度甩动 + 点击抑制",
+      "if (!ch.pressed)" in _screens and "finalDx = dx" in _screens
+      and "isFling" in _screens and "swipeConsumedClick = true" in _screens)
+check("长按不弹额外 UI，直接按住拖拽排序并写回 order",
+      "onLongClick = if (multiSelect) null else" not in _screens
+      and "280L - (android.os.SystemClock.uptimeMillis() - pressStart)" in _screens
+      and "fun reorderTodos(visibleIds: List<String>)" in _app
+      and "onReorder = { ids -> reorderTodos(ids) }" in _app)
+
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))

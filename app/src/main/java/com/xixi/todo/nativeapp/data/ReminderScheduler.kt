@@ -30,6 +30,10 @@ import java.util.Locale
 object ReminderScheduler {
     const val CHANNEL_ID = "xixi_todo_reminder"
     const val ACTION_REMIND = "com.xixi.todo.nativeapp.REMIND"
+    const val ACTION_MORNING = "com.xixi.todo.nativeapp.MORNING"
+    const val ACTION_COMPLETE = "com.xixi.todo.nativeapp.COMPLETE"
+    const val ACTION_TEST = "com.xixi.todo.nativeapp.TEST"
+    private const val MORNING_REQ = 99999
     private const val PREFS = "xixi_todo_reminder"
     private const val KEY_NOTIFIED = "notified"
     private const val KEY_CODES = "scheduled_codes"
@@ -202,6 +206,7 @@ object ReminderScheduler {
         val today = now.toLocalDate()
         val seen = notified(ctx)
         val codes = HashSet<String>()
+        val lead = Prefs.getInt(ctx, Prefs.KEY_REMIND_LEAD, 0).coerceIn(0, 240)
 
         for (t in todos) {
             if (t.done || t.due.isBlank()) continue
@@ -221,10 +226,13 @@ object ReminderScheduler {
                 val fixed = LocalDateTime.of(today, java.time.LocalTime.of(9, 0))
                 fireAt = if (fixed.isBefore(now)) now.plusSeconds(5) else fixed
             } else {
-                // ★未来日期也排（原来直接 continue，跨天/重启后再没机会排 → 永远不提醒）
-                key = "${t.id}|${t.due}|${if (t.time.isBlank()) "day" else t.time}"
+                // ★未来日期也排；有时间的任务按「提前提醒」分钟数提前响，
+                //   去重键带 lead，改提醒提前量后旧键不会挡住新闹钟
+                key = "${t.id}|${t.due}|${if (t.time.isBlank()) "day" else t.time}" +
+                    (if (t.time.isBlank() || lead == 0) "" else "|lead$lead")
                 if (key in seen) continue
                 fireAt = LocalDateTime.of(due, java.time.LocalTime.of(hh, mm))
+                if (t.time.isNotBlank() && lead > 0) fireAt = fireAt.minusMinutes(lead.toLong())
                 if (fireAt.isBefore(now.minusMinutes(GRACE_MINUTES.toLong()))) {
                     markNotified(ctx, listOf(key))
                     continue
@@ -232,13 +240,11 @@ object ReminderScheduler {
                 if (fireAt.isBefore(now)) fireAt = now.plusSeconds(5)
             }
 
-            // ★reqCode：id 哈希做基准 + 线性探测解决碰撞。
-            //   原来只用 hashCode%100000，300 条待办约 45% 概率碰撞，
-            //   碰上的那条会被 FLAG_UPDATE_CURRENT 覆盖 → 永远不提醒。
-            var req = (t.id.hashCode() and 0x7FFFFFFF) % 100000
+            // ★reqCode：id 哈希做基准 + 线性探测解决碰撞；留出 90000~99999 给晨报/测试
+            var req = (t.id.hashCode() and 0x7FFFFFFF) % 90000
             var attempts = 0
             while (req.toString() in codes && attempts < 1000) {
-                req = (req + 1) % 100000
+                req = (req + 1) % 90000
                 attempts++
             }
             val intent = Intent(ctx, ReminderReceiver::class.java).apply {
@@ -249,6 +255,7 @@ object ReminderScheduler {
                 putExtra("due", t.due)
                 putExtra("time", t.time)
                 putExtra("overdue", due.isBefore(today))
+                putExtra("lead", if (t.time.isBlank()) 0 else lead)
             }
             val pi = PendingIntent.getBroadcast(
                 ctx, req, intent,
@@ -272,6 +279,44 @@ object ReminderScheduler {
             }
             if (set) codes.add(req.toString())
             else android.util.Log.w("ReminderScheduler", "排程失败 key=$key fire=$fireAt")
+        }
+
+        // ★每日晨报：固定时间提醒当天有几项任务要完成
+        if (Prefs.getBool(ctx, Prefs.KEY_MORNING_REPORT, true)) {
+            val mt = Prefs.getString(ctx, Prefs.KEY_MORNING_TIME, "08:00")
+            val parts = mt.split(":")
+            val mh = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0..23 }
+            val mm = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..59 }
+            if (mh != null && mm != null) {
+                val morningKey = "morning|$today|$mt"
+                if (morningKey !in seen) {
+                    var fire = LocalDateTime.of(today, java.time.LocalTime.of(mh, mm))
+                    if (fire.isBefore(now)) fire = fire.plusDays(1)
+                    val intent = Intent(ctx, ReminderReceiver::class.java).apply {
+                        action = ACTION_MORNING
+                        putExtra("key", morningKey)
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        ctx, MORNING_REQ, intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val showIntent = PendingIntent.getActivity(
+                        ctx, MORNING_REQ + 500000,
+                        ctx.packageManager.getLaunchIntentForPackage(ctx.packageName),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val ok = runCatching {
+                        am.setAlarmClock(
+                            AlarmManager.AlarmClockInfo(
+                                fire.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                                showIntent
+                            ), pi
+                        )
+                        true
+                    }.getOrDefault(false)
+                    if (ok) codes.add(MORNING_REQ.toString())
+                }
+            }
         }
         prefs(ctx).edit().putStringSet(KEY_CODES, codes).apply()
     }
@@ -298,7 +343,22 @@ object ReminderScheduler {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         android.util.Log.i("ReminderReceiver", "onReceive action=${intent.action}")
-        if (intent.action != ReminderScheduler.ACTION_REMIND) return
+        when (intent.action) {
+            ReminderScheduler.ACTION_MORNING -> {
+                showMorningReport(ctx, intent.getStringExtra("key") ?: "morning")
+                return
+            }
+            ReminderScheduler.ACTION_COMPLETE -> {
+                completeFromNotification(ctx, intent.getStringExtra("id") ?: "")
+                return
+            }
+            ReminderScheduler.ACTION_TEST -> {
+                showTestNotification(ctx)
+                return
+            }
+            ReminderScheduler.ACTION_REMIND -> {}
+            else -> return
+        }
         val key = intent.getStringExtra("key") ?: return
         val id = intent.getStringExtra("id") ?: ""
         val title = intent.getStringExtra("title") ?: "待办"
@@ -329,11 +389,21 @@ class ReminderReceiver : BroadcastReceiver() {
             )
             val content = if (overdue) "已逾期 · $due" else
                 if (time.isNotBlank()) "$due $time" else due
+            val lead = intent.getIntExtra("lead", 0)
             val contentText = when {
                 overdue -> "已逾期：$title"
+                lead > 0 -> "提前 $lead 分钟：$time $title"
                 time.isNotBlank() -> "$time $title"
                 else -> "今天到期：$title"
             }
+            val doneIntent = Intent(ctx, ReminderReceiver::class.java).apply {
+                action = ReminderScheduler.ACTION_COMPLETE
+                putExtra("id", id)
+            }
+            val donePi = PendingIntent.getBroadcast(
+                ctx, (key.hashCode() and Int.MAX_VALUE) + 1, doneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             // ★2026-12-11 顶部悬浮横幅（heads-up）关键标记：
             //   · CATEGORY_REMINDER：系统/厂商 ROM 识别为提醒，才给横幅待遇
             //   · PRIORITY_HIGH + 渠道 IMPORTANCE_HIGH：横幅从顶部滑下来
@@ -354,6 +424,11 @@ class ReminderReceiver : BroadcastReceiver() {
                 .setTimeoutAfter(60_000L)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
+                .addAction(
+                    NotificationCompat.Action(
+                        com.xixi.todo.nativeapp.R.mipmap.ic_launcher, "完成", donePi
+                    )
+                )
                 .build()
             val sent = runCatching {
                 androidx.core.app.NotificationManagerCompat.from(ctx).notify(
@@ -364,6 +439,90 @@ class ReminderReceiver : BroadcastReceiver() {
             // ★只有真的弹了通知才记键：任务已完成/已改期时不记，
             //   否则用户后来改回未完成、due 改回原值，键已在 seen 里 → 永远不再提醒。
             if (sent) ReminderScheduler.markNotified(ctx, listOf(key))
+        }
+    }
+
+    /** 每日晨报：当天要完成几项、其中高优先级与逾期各几项 */
+    private fun showMorningReport(ctx: Context, key: String) {
+        if (!ReminderScheduler.areEnabled(ctx)) return
+        ReminderScheduler.ensureChannel(ctx)
+        val today = java.time.LocalDate.now().toString()
+        val list = TodoStore.load(ctx)
+        val dueToday = list.count { !it.done && it.due == today }
+        val high = list.count { !it.done && it.due == today && it.priority == "high" }
+        val overdue = list.count { !it.done && it.due.isNotBlank() && it.due < today }
+        val title = if (dueToday == 0 && overdue == 0) "今日晨报 · 暂无待办" else "今日晨报 · $dueToday 项待完成"
+        val text = buildString {
+            append("今天有 $dueToday 项任务要完成")
+            if (high > 0) append("，其中高优先级 $high 项")
+            if (overdue > 0) append("；另有 $overdue 项已逾期")
+            append("。加油！")
+        }
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, (key.hashCode() and Int.MAX_VALUE), launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(ctx, ReminderScheduler.CHANNEL_ID)
+            .setSmallIcon(com.xixi.todo.nativeapp.R.mipmap.ic_launcher)
+            .setContentIntent(pi)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(120_000L)
+            .setAutoCancel(true)
+            .build()
+        val sent = runCatching {
+            androidx.core.app.NotificationManagerCompat.from(ctx)
+                .notify((key.hashCode() and Int.MAX_VALUE), n)
+            true
+        }.getOrDefault(false)
+        if (sent) ReminderScheduler.markNotified(ctx, listOf(key))
+    }
+
+    /** 通知栏「完成」快捷动作：直接勾掉该待办，不用点开 App */
+    private fun completeFromNotification(ctx: Context, id: String) {
+        if (id.isBlank()) return
+        val list = TodoStore.load(ctx).toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        list[i] = list[i].copy(done = true, doneAt = System.currentTimeMillis())
+        if (TodoStore.save(ctx, list)) {
+            ReminderScheduler.reschedule(ctx, list)
+        }
+    }
+
+    /** 设置页「测试提醒」：5 秒后弹一条测试通知，帮用户确认横幅/权限/渠道都通 */
+    private fun showTestNotification(ctx: Context) {
+        if (!ReminderScheduler.areEnabled(ctx)) return
+        ReminderScheduler.ensureChannel(ctx)
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, 99998, launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(ctx, ReminderScheduler.CHANNEL_ID)
+            .setSmallIcon(com.xixi.todo.nativeapp.R.mipmap.ic_launcher)
+            .setContentIntent(pi)
+            .setContentTitle("提醒测试")
+            .setContentText("提醒通道正常，到点会这样弹出横幅")
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(60_000L)
+            .setAutoCancel(true)
+            .build()
+        runCatching {
+            androidx.core.app.NotificationManagerCompat.from(ctx).notify(99998, n)
         }
     }
 }
