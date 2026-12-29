@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xixi.todo.nativeapp.data.Categories
 import com.xixi.todo.nativeapp.data.CategoryDef
+import com.xixi.todo.nativeapp.data.Festivals
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.ui.liquid.glassStatic
 import com.xixi.todo.nativeapp.ui.theme.AccentIndigo
@@ -292,10 +293,7 @@ private fun CardTaskLine(
             verticalAlignment = Alignment.CenterVertically
         ) {
         if (multiSelect) {
-            androidx.compose.material3.Checkbox(
-                checked = selected, onCheckedChange = { cb.toggleSelect(todo.id) },
-                modifier = Modifier.size(20.dp)
-            )
+            RoundSelectBox(selected) { cb.toggleSelect(todo.id) }
         } else {
             CardCheckBox(todo.done, cs.color) { cb.toggle(todo) }
         }
@@ -521,7 +519,7 @@ private fun PlanSeg(current: String, onSelect: (String) -> Unit) {
             val selected = current == key
             Box(
                 Modifier
-                    .then(if (selected) Modifier.glassStatic(corner = 9, veil = 0f, flat = true,
+                    .then(if (selected) Modifier.glassStatic(corner = 14, veil = 0f, flat = true,
                         pressed = false) else Modifier)
                     .safeClickable { onSelect(key) }
                     .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -789,18 +787,18 @@ private fun PlanPage(
                         selectedDay = ym.atDay(minOf(selectedDay.dayOfMonth, ym.lengthOfMonth()))
                     }
                 }
-                Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.30f, flat = true)
+                Box(Modifier.size(34.dp).glassStatic(corner = 17, veil = 0.30f, flat = true)
                     .safeClickable { shift(-1) }, contentAlignment = Alignment.Center) {
                     Text("‹", color = Ink, fontSize = Type.H3)
                 }
                 Spacer(Modifier.width(6.dp))
-                Box(Modifier.glassStatic(corner = 9, veil = 0.30f, flat = true)
+                Box(Modifier.glassStatic(corner = 15, veil = 0.30f, flat = true)
                     .safeClickable { anchor = LocalDate.now(); selectedDay = LocalDate.now() }
                     .padding(horizontal = 10.dp, vertical = 8.dp)) {
                     Text(if (mode == "year") "今年" else "今天", color = Ink, fontSize = Type.TINY)
                 }
                 Spacer(Modifier.width(6.dp))
-                Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.30f, flat = true)
+                Box(Modifier.size(34.dp).glassStatic(corner = 17, veil = 0.30f, flat = true)
                     .safeClickable { shift(1) }, contentAlignment = Alignment.Center) {
                     Text("›", color = Ink, fontSize = Type.H3)
                 }
@@ -825,7 +823,10 @@ private fun PlanPage(
                     val ds = selectedDay.format(DateTimeFormatter.ISO_LOCAL_DATE)
                     val dayList = todos.filter { it.due == ds }
                     item(key = "month-head") {
-                        LazySectionHeader("${selectedDay.monthValue}月${selectedDay.dayOfMonth}日",
+                        val fest = Festivals.of(selectedDay)
+                        LazySectionHeader(
+                            "${selectedDay.monthValue}月${selectedDay.dayOfMonth}日" +
+                                if (fest.isNotBlank()) " · $fest" else "",
                             AccentIndigo, "${dayList.size} 项", onAdd = { onAdd(null, ds) })
                     }
                     if (dayList.isEmpty()) {
@@ -1039,7 +1040,7 @@ private fun MonthCalendarGrid(
             Row(Modifier.fillMaxWidth()) {
                 for (c in 0 until 7) {
                     val d = cells.getOrNull(r * 7 + c)
-                    Column(Modifier.weight(1f).heightIn(min = 46.dp)
+                    Column(Modifier.weight(1f).heightIn(min = 54.dp)
                         .safeClickable { if (d != null) onSelectDay(d) }
                         .padding(horizontal = 2.dp, vertical = 3.dp),
                         horizontalAlignment = Alignment.Start) {
@@ -1060,6 +1061,17 @@ private fun MonthCalendarGrid(
                                     },
                                     fontSize = Type.CAPTION,
                                     fontWeight = if (sel || d.format(DateTimeFormatter.ISO_LOCAL_DATE) == today) FontWeight.Bold else FontWeight.Normal)
+                            }
+                            val fest = Festivals.of(d)
+                            if (fest.isNotBlank()) {
+                                Text(
+                                    fest,
+                                    color = if (sel) Color.White else AccentIndigo,
+                                    fontSize = Type.MICRO,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
                             }
                             val dayTasks = byDate[d.format(DateTimeFormatter.ISO_LOCAL_DATE)].orEmpty()
                             if (dayTasks.isNotEmpty()) {

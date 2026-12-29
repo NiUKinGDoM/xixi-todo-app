@@ -231,6 +231,30 @@ check("长按不弹额外 UI，直接按住拖拽排序并写回 order",
       and "fun reorderTodos(visibleIds: List<String>)" in _app
       and "onReorder = { ids -> reorderTodos(ids) }" in _app)
 
+# 2026-12-29 快捷方式 / 语法分类 / 月历节日 / 更新源 / 圆形勾选
+_qi = read(SRC / "data/QuickInput.kt")
+_fest = read(SRC / "data/Festivals.kt")
+_uc = read(SRC / "data/UpdateChecker.kt")
+_manifest = read(ROOT / "app/src/main/AndroidManifest.xml")
+_shortcuts = ROOT / "app/src/main/res/xml/shortcuts.xml"
+check("快速语法分类 #分类 双端同规则（只认已知分类、弹窗优先取解析值）",
+      "categories: List<String> = emptyList()" in _qi
+      and "category = name" in _qi
+      and "categories.map { it.name }" in read(UI / "TodoDialogs.kt"))
+check("桌面长按新建待办快捷方式（shortcuts.xml + action 路由）",
+      "android.app.shortcuts" in _manifest and "action.NEW_TODO" in read(SRC / "MainActivity.kt")
+      and "ShortcutRoute.newTodoRequests" in _app
+      and _shortcuts.exists())
+check("月历节日标注公历与农历节日",
+      "object Festivals" in _fest and "春节" in _fest and "国庆节" in _fest
+      and "Festivals.of(d)" in _card and "Festivals.of(selectedDay)" in _card)
+check("自动更新补齐国内反代源（ghfast / gh-proxy）",
+      "ghfast.top" in _uc and "gh-proxy.com" in _uc)
+check("全站方框统一圆角（圆形勾选钮/选择框 + 小按钮改圆形/胶囊）",
+      "fun RoundCheckBox(" in _screens and "fun RoundSelectBox(" in _screens
+      and "RoundCheckBox(todo.done)" in _screens and "RoundSelectBox(selected)" in _card
+      and "glassStatic(corner = 17" in read(UI / "TodoChrome.kt"))
+
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))

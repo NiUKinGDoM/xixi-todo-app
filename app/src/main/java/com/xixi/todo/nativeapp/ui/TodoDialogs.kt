@@ -181,8 +181,10 @@ fun AddDialog(
                     GlassButton("保存", primary = true, onClick = {
                         if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
                         // ★与桌面 addTodo 一致：先做自然语言解析，解析值优先、表单值兜底。
-                        //  「明天9点 开会 !高 每周」→ due=明天 time=09:00 priority=high repeat=weekly
-                        val q = com.xixi.todo.nativeapp.data.QuickInput.parse(text)
+                        //  「明天9点 #工作 开会 !高 每周」→ due=明天 time=09:00 category=工作 priority=high repeat=weekly
+                        val q = com.xixi.todo.nativeapp.data.QuickInput.parse(
+                            text, categories = categories.map { it.name }
+                        )
                         onAdd(
                             q.title,
                             q.priority.ifBlank { priority },
@@ -190,7 +192,7 @@ fun AddDialog(
                             q.time.ifBlank { time.trim() },
                             if (q.repeat.isNotBlank()) q.repeat else repeat,
                             note.trim(),
-                            if (categoryOn) category else ""
+                            if (categoryOn) q.category.ifBlank { category } else ""
                         )
                     })
                 }
@@ -1362,7 +1364,7 @@ fun ChangelogDialog(onDismiss: () -> Unit) {
                                 Spacer(Modifier.width(6.dp))
                                 Text("最新", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
                                     fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
                                         .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo.copy(alpha = 0.12f))
                                         .padding(horizontal = 5.dp, vertical = 1.dp))
                             }

@@ -179,6 +179,14 @@ fun TodoApp(
     var showCategoryManager by remember { mutableStateOf(false) }
     var pendingAddCategory by remember { mutableStateOf("") }
     var pendingAddDue by remember { mutableStateOf("") }
+    // ★桌面长按 App 图标「新建待办」快捷方式：MainActivity 收到 action 后自增请求号
+    LaunchedEffect(ShortcutRoute.newTodoRequests) {
+        if (ShortcutRoute.newTodoRequests > 0) {
+            pendingAddCategory = ""
+            pendingAddDue = ""
+            showAdd = true
+        }
+    }
     val scope = rememberCoroutineScope()
 
     // ★切筛选页/双击底栏都回顶层：原来 LazyColumn 保留上一页滚动偏移，
@@ -1154,4 +1162,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTodoBackground(
     spot(if (dark) Color(0xFFBE185D).copy(0.24f) else Color(0xFFE0E7FF).copy(0.10f), d2, w - d2 + 0.16f * w, h - d2 + 0.14f * h)
     val d3 = w * 0.54f
     spot(if (dark) Color(0xFF0F766E).copy(0.22f) else Color(0xFF2DD4BF).copy(0.08f), d3, 0.32f * w, -0.20f * h)
+}
+
+/** ★桌面长按 App 图标「新建待办」快捷方式：MainActivity 收到 action 后自增，TodoApp 监听打开添加弹窗 */
+object ShortcutRoute {
+    var newTodoRequests by mutableStateOf(0)
 }

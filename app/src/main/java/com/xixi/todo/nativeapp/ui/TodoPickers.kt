@@ -140,7 +140,7 @@ fun TodoDateTimePicker(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(999.dp))
                                         .background(
                                             when {
                                                 sel -> com.xixi.todo.nativeapp.ui.theme.AccentIndigo
@@ -153,7 +153,7 @@ fun TodoDateTimePicker(
                                                 1.dp,
                                                 com.xixi.todo.nativeapp.ui.theme.AccentIndigo.copy(
                                                     alpha = if (isDark) 0.7f else 0.5f),
-                                                RoundedCornerShape(8.dp)
+                                                RoundedCornerShape(999.dp)
                                             ) else Modifier
                                         )
                                         .safeClickable { day = d },
@@ -250,7 +250,7 @@ private fun dtStepArrow(
 ) {
     Box(
         modifier = Modifier
-            .glassStatic(corner = 8, flat = true, veil = 0.22f)
+            .glassStatic(corner = 15, flat = true, veil = 0.22f)
             .dtRepeatClick(onStep = onClick)   // ★长按连翻月份
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center

@@ -73,8 +73,13 @@ object UpdateChecker {
         //   1.0.2.7 / 1.0.3.2 / 1.0.3.1 三个不同版本，purge 后 cdn/gcore 仍停在 1.0.3.1。
         //   手机若恰好 fastly 不通 + GitHub API 国内不通 ⇒ 用户永远收不到更新。
         //   raw 直连是唯一"永远准"的源，volatile 时间戳绕缓存。
+        // ★2026-12-29：国内 raw 常被墙、jsDelivr 分支缓存滞后 12h，导致发版后检测不到更新。
+        //   补上与桌面端一致的反代源（ghfast / gh-proxy），再兜底 raw 与 jsDelivr。
+        val rawPath = "NiUKinGDoM/xixi-todo-app/main/version-android.json"
         val urls = listOf(
-            "https://raw.githubusercontent.com/NiUKinGDoM/xixi-todo-app/main/version-android.json?t=$stamp"
+            "https://ghfast.top/https://raw.githubusercontent.com/$rawPath?t=$stamp",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/$rawPath?t=$stamp",
+            "https://raw.githubusercontent.com/$rawPath?t=$stamp"
         ) + VERSION_HOSTS.map {
             "https://$it/gh/NiUKinGDoM/xixi-todo-app@main/version-android.json?t=$stamp"
         }

@@ -16,7 +16,8 @@ object QuickInput {
         val priority: String = "",
         val due: String = "",
         val time: String = "",
-        val repeat: String = ""
+        val repeat: String = "",
+        val category: String = ""
     )
 
     private val weekMap = mapOf(
@@ -50,13 +51,29 @@ object QuickInput {
         return null
     }
 
-    fun parse(raw: String, today: LocalDate = LocalDate.now()): Parsed {
+    fun parse(
+        raw: String,
+        today: LocalDate = LocalDate.now(),
+        categories: List<String> = emptyList()
+    ): Parsed {
         var text = " $raw "
         var priority = ""
         var repeat = ""
         var due = ""
         var time = ""
+        var category = ""
         var dateMatched = false
+
+        // 0) 快速语法分类 #工作（只认已知分类，且优先匹配最长的名字，避免「工作」吃掉「工作安排」）
+        if (categories.isNotEmpty()) {
+            val names = categories.filter { it.isNotBlank() }.sortedByDescending { it.length }
+            for (name in names) {
+                val m = Regex("""\s#${Regex.escape(name)}(?=\s|$)""").find(text) ?: continue
+                category = name
+                text = text.replaceRange(m.range, " ")
+                break
+            }
+        }
 
         // 1) 优先级 !高/!中/!低（或 !h/!m/!l）
         Regex("""\s!([高中低hml])$BOUND""").find(text)?.let { m ->
@@ -196,6 +213,6 @@ object QuickInput {
         if (time.isEmpty() && periodTime.isNotBlank()) time = periodTime
 
         val title = text.replace(Regex("""\s+"""), " ").trim()
-        return Parsed(title.ifBlank { raw.trim() }, priority, due, time, repeat)
+        return Parsed(title.ifBlank { raw.trim() }, priority, due, time, repeat, category)
     }
 }

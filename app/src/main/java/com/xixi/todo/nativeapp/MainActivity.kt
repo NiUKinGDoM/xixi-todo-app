@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         themeMode = ThemePrefs.load(this)
+        handleShortcutIntent(intent)
         setContent {
             val systemDark = isSystemInDarkTheme()
             val dark = ThemePrefs.resolve(themeMode, systemDark)
@@ -153,6 +154,21 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val saved = ThemePrefs.load(this)
         if (saved != themeMode) themeMode = saved
+    }
+
+    /** 桌面长按快捷方式「新建待办」：冷启动与复用实例（singleTop）都从这里进 */
+    private fun handleShortcutIntent(intent: Intent?) {
+        if (intent?.action == "com.xixi.todo.nativeapp.action.NEW_TODO") {
+            com.xixi.todo.nativeapp.ui.ShortcutRoute.newTodoRequests++
+            // 清掉 action，避免切回前台再次触发
+            intent.action = null
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntent(intent)
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.xixi.todo.nativeapp.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +75,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -572,12 +575,11 @@ fun TodoRow(
                     vertical = if (flat) 15.dp else if (compact) 8.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-        // 多选模式：勾选框变成选择框（选中=靛紫实心勾）
+        // 多选模式：圆形选择框；普通模式：圆形勾选钮（全站统一圆角）
         if (multiSelect) {
-            Checkbox(checked = selected, onCheckedChange = { cb.toggleSelect(todo.id) },
-                modifier = Modifier.size(22.dp))
+            RoundSelectBox(selected) { cb.toggleSelect(todo.id) }
         } else {
-            Checkbox(checked = todo.done, onCheckedChange = { cb.toggle(todo) }, modifier = Modifier.size(22.dp))
+            RoundCheckBox(todo.done) { cb.toggle(todo) }
         }
         Spacer(Modifier.width(if (compact) 6.dp else 10.dp))
         // ★长按不再弹多选/额外 UI，直接由列表长按拖拽排序；点标题看详情
@@ -593,7 +595,7 @@ fun TodoRow(
                 if (!compact) {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(RoundedCornerShape(999.dp))
                             .background(prioColor.copy(alpha = 0.15f))
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
@@ -637,6 +639,49 @@ fun TodoRow(
                     modifier = Modifier.size(20.dp))
             }
         }
+        }
+    }
+}
+
+/** 圆形勾选钮（替代 Material 方形 Checkbox，与卡片视图 CardCheckBox 一致） */
+@Composable
+fun RoundCheckBox(done: Boolean, tint: Color? = null, onClick: () -> Unit) {
+    val inkMuted = InkMuted
+    val accent = tint ?: AccentIndigo
+    Canvas(
+        Modifier.size(22.dp).clip(CircleShape)
+            .safeClickable(onClickLabel = if (done) "取消完成" else "完成", onClick = onClick)
+    ) {
+        val st = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        if (done) {
+            drawCircle(accent, size.width / 2f)
+            drawLine(Color.White, Offset(size.width * 0.28f, size.height * 0.52f),
+                Offset(size.width * 0.44f, size.height * 0.68f), size.width * 0.1f, StrokeCap.Round)
+            drawLine(Color.White, Offset(size.width * 0.44f, size.height * 0.68f),
+                Offset(size.width * 0.74f, size.height * 0.34f), size.width * 0.1f, StrokeCap.Round)
+        } else {
+            drawCircle(inkMuted, size.width / 2f - 1.dp.toPx(), style = st)
+        }
+    }
+}
+
+/** 多选圆形选择框（选中=靛蓝实心勾） */
+@Composable
+fun RoundSelectBox(selected: Boolean, onClick: () -> Unit) {
+    val accent = AccentIndigo
+    Canvas(
+        Modifier.size(22.dp).clip(CircleShape)
+            .safeClickable(onClickLabel = if (selected) "取消选择" else "选择", onClick = onClick)
+    ) {
+        val st = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        if (selected) {
+            drawCircle(accent, size.width / 2f)
+            drawLine(Color.White, Offset(size.width * 0.28f, size.height * 0.52f),
+                Offset(size.width * 0.44f, size.height * 0.68f), size.width * 0.1f, StrokeCap.Round)
+            drawLine(Color.White, Offset(size.width * 0.44f, size.height * 0.68f),
+                Offset(size.width * 0.74f, size.height * 0.34f), size.width * 0.1f, StrokeCap.Round)
+        } else {
+            drawCircle(accent.copy(alpha = 0.55f), size.width / 2f - 1.dp.toPx(), style = st)
         }
     }
 }

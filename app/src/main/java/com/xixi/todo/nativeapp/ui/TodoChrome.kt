@@ -154,7 +154,7 @@ fun MultiSelectBar(
         Row(Modifier.fillMaxWidth().padding(top = statusTop).height(54.dp)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             // 退出多选
-            Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.3f, flat = true)
+            Box(Modifier.size(34.dp).glassStatic(corner = 17, veil = 0.3f, flat = true)
                 .safeClickable(onClickLabel = "退出多选", onClick = onExit),
                 contentAlignment = Alignment.Center) {
                 TodoIcon(TodoIcon.CHECK, "退出多选", tint = InkSecondary, modifier = Modifier.size(18.dp))
@@ -165,7 +165,7 @@ fun MultiSelectBar(
             // 批量操作：全选/完成/置顶/删除（方玻璃小钮）
             listOf("全选" to onSelectAll, "完成" to onDone, "置顶" to onPin, "删除" to onDelete)
                 .forEach { (label, action) ->
-                    Box(Modifier.height(30.dp).glassStatic(corner = 8, veil = 0.25f, flat = true)
+                    Box(Modifier.height(30.dp).glassStatic(corner = 15, veil = 0.25f, flat = true)
                         .safeClickable(onClickLabel = label, onClick = action)
                         .padding(horizontal = 9.dp), contentAlignment = Alignment.Center) {
                         Text(label, color = if (label == "删除") DangerRed else Ink,
@@ -251,7 +251,7 @@ fun TopBar(title: String, isDark: Boolean, onToggleTheme: () -> Unit,
             Box(
                 Modifier
                     .size(34.dp)
-                    .glassStatic(corner = 9, veil = 0.30f, flat = true)
+                    .glassStatic(corner = 17, veil = 0.30f, flat = true)
                     .safeClickable(onClickLabel = "切换深浅色", onClick = onToggleTheme),
                 contentAlignment = Alignment.Center
             ) {
@@ -266,7 +266,7 @@ fun TopBar(title: String, isDark: Boolean, onToggleTheme: () -> Unit,
             Box(
                 Modifier
                     .size(34.dp)
-                    .glassStatic(corner = 9, veil = 0.30f, flat = true)
+                    .glassStatic(corner = 17, veil = 0.30f, flat = true)
                     .safeClickable(onClickLabel = "设置", onClick = onSettings),
                 contentAlignment = Alignment.Center
             ) {

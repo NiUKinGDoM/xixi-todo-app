@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面长按 App 图标 → 新建待办快捷方式（Android 7.1+ 静态快捷方式） -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_todo"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_new_todo_short"
+        android:shortcutLongLabel="@string/shortcut_new_todo_long">
+        <intent
+            android:action="com.xixi.todo.nativeapp.action.NEW_TODO"
+            android:targetPackage="com.xixi.todo.nativeapp"
+            android:targetClass="com.xixi.todo.nativeapp.MainActivity" />
+    </shortcut>
+</shortcuts>
