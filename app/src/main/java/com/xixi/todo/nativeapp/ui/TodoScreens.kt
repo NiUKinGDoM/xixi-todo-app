@@ -324,13 +324,13 @@ fun MainContent(
         ) {
             items(orderedTodos, key = { it.id }) { t ->
                 val isDragging = t.id == draggingId
-                val kids = remember(allTodos, t.id) {
-                    allTodos.filter { it.parentId == t.id }.sortedWith(
-                        compareBy<Todo> { it.done }
-                            .thenBy { it.order ?: Int.MAX_VALUE }
-                            .thenBy { it.createdAt }
-                    )
-                }
+                // ★不能用 remember(allTodos, t.id)：allTodos 是 SnapshotStateList，引用不变，
+                //   remember 永不失效，新增分项后一直显示旧 kids（1/2 不更新）
+                val kids = allTodos.filter { it.parentId == t.id }.sortedWith(
+                    compareBy<Todo> { it.done }
+                        .thenBy { it.order ?: Int.MAX_VALUE }
+                        .thenBy { it.createdAt }
+                )
                 Column(
                     Modifier.fillMaxWidth()
                         .zIndex(if (isDragging) 2f else 0f)
@@ -465,8 +465,10 @@ fun SwipeActionBox(
             )
         }
         Box(
+            // ★抽搐根因：graphicsLayer 必须放在 pointerInput 之后（内层）。
+            //   之前 graphicsLayer 在外层，节点平移会参与指针坐标的逆变换：
+            //   手指一动 dx → 行平移 dx → 本地坐标又少 dx → 收到 dx-x，形成负反馈抖动。
             Modifier.fillMaxWidth()
-                .graphicsLayer { translationX = x }
                 .pointerInput(todo.id, enabled) {
                     if (!enabled) return@pointerInput
                     awaitEachGesture {
@@ -561,6 +563,7 @@ fun SwipeActionBox(
                         }
                     }
                 }
+                .graphicsLayer { translationX = x }
         ) { content(swiping, swipeConsumedClick) }
     }
 }

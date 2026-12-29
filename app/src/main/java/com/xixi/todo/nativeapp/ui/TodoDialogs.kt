@@ -101,12 +101,15 @@ private fun dialogScope(onDismiss: () -> Unit, content: @Composable () -> Unit) 
 @Composable
 fun AddDialog(
     onDismiss: () -> Unit,
-    onAdd: (String, String, String, String, String, String, String) -> Unit,
+    onAdd: (String, String, String, String, String, String, String, String) -> Unit,
     categoryOn: Boolean = false,
     initialCategory: String = "",
     initialDue: String = "",
     categories: List<CategoryDef> = Categories.DEFAULT,
-    parentTitle: String = ""
+    parentTitle: String = "",
+    /** 可归属的大项（未完成、本身不是分项）；选一个即把新待办建成它的分项 */
+    parents: List<Todo> = emptyList(),
+    initialParentId: String = ""
 ) {
     var text by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
@@ -120,6 +123,9 @@ fun AddDialog(
             else categories.first().name
         )
     }
+    // ★参考成熟待办（滴答/提醒事项）：添加时就能直接选「归属大项」；选了就只填标题，
+    //   时间 / 优先级 / 分类 / 重复全部跟随大项，不要求用户重复设置
+    var parentId by remember { mutableStateOf(initialParentId) }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
 
@@ -138,48 +144,89 @@ fun AddDialog(
 
     dialogScope(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            DialogTitle(if (parentTitle.isNotBlank()) "添加分项" else "添加待办")
+            val chosen = parents.firstOrNull { it.id == parentId }
+            val isSub = chosen != null || parentId.isNotBlank()
+            DialogTitle(if (isSub) "添加分项" else "添加待办")
             Spacer(Modifier.height(10.dp))
-            if (parentTitle.isNotBlank()) {
-                Text(
-                    "归属大项：${parentTitle.take(18)}",
-                    color = AccentIndigo, fontSize = 12.sp, maxLines = 1,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-            }
             FieldLabel("内容")
-            GlassTextField(value = text, onValueChange = { text = it }, placeholder = "要做什么",
+            GlassTextField(value = text, onValueChange = { text = it },
+                placeholder = if (isSub) "分项要做什么" else "要做什么",
                 singleLine = false, minLines = 2, maxLines = 3,
                 modifier = Modifier.height(62.dp))
 
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("优先级")
-            segButtons(PRIORITY_LABELS, PRIORITIES.indexOf(priority)) { priority = PRIORITIES[it] }
-
-            if (categoryOn) {
+            if (parents.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                FieldLabel("分类")
-                CategoryChips(category, categories) { category = it }
+                FieldLabel("归属大项")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    @Composable
+                    fun parentChip(label: String, on: Boolean, color: Color, onClick: () -> Unit) {
+                        Box(
+                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.PILL.dp))
+                                .background(color.copy(alpha = if (on) 0.20f else 0.08f))
+                                .then(if (on) Modifier.border(1.dp, color.copy(alpha = 0.55f),
+                                    androidx.compose.foundation.shape.RoundedCornerShape(Radii.PILL.dp)) else Modifier)
+                                .safeClickable { onClick() }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(label, color = if (on) color else InkSecondary, fontSize = 12.sp,
+                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                        }
+                    }
+                    parentChip("独立待办", parentId.isBlank(), AccentIndigo) { parentId = "" }
+                    parents.forEach { p ->
+                        parentChip("↳ " + p.title.take(10), parentId == p.id, AccentIndigo) { parentId = p.id }
+                    }
+                }
             }
 
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("截止日期 · 提醒时间")
-            // 一个入口打开同一个选择器：日期和时间一次选完，不再拆成两个重复字段
-            PickerField(value = listOf(due, time).filter { it.isNotBlank() }.joinToString("  "),
-                placeholder = "选择日期和时间（可不填）") { showPicker = true }
+            if (isSub) {
+                // ★分项只填任务标题：时间 / 优先级 / 分类 / 重复跟大项走
+                Spacer(Modifier.height(14.dp))
+                val inheritName = (chosen?.title ?: parentTitle).take(14)
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.SUB.dp))
+                        .background(AccentIndigo.copy(alpha = 0.08f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        "时间、优先级、分类跟随大项" + if (inheritName.isNotBlank()) "「$inheritName」" else "",
+                        color = InkSecondary, fontSize = 12.sp, maxLines = 2
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("优先级")
+                segButtons(PRIORITY_LABELS, PRIORITIES.indexOf(priority)) { priority = PRIORITIES[it] }
 
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("重复")
-            PickerField(
-                value = REPEAT_LABELS.getOrElse(REPEATS.indexOf(repeat)) { "不重复" },
-                placeholder = "不重复"
-            ) { showRepeat = true }
+                if (categoryOn) {
+                    Spacer(Modifier.height(14.dp))
+                    FieldLabel("分类")
+                    CategoryChips(category, categories) { category = it }
+                }
 
-            Spacer(Modifier.height(14.dp))
-            FieldLabel("备注")
-            GlassTextField(value = note, onValueChange = { note = it }, placeholder = "补充说明（可不填）",
-                singleLine = false, minLines = 1, maxLines = 2,
-                modifier = Modifier.height(44.dp))
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("截止日期 · 提醒时间")
+                // 一个入口打开同一个选择器：日期和时间一次选完，不再拆成两个重复字段
+                PickerField(value = listOf(due, time).filter { it.isNotBlank() }.joinToString("  "),
+                    placeholder = "选择日期和时间（可不填）") { showPicker = true }
+
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("重复")
+                PickerField(
+                    value = REPEAT_LABELS.getOrElse(REPEATS.indexOf(repeat)) { "不重复" },
+                    placeholder = "不重复"
+                ) { showRepeat = true }
+
+                Spacer(Modifier.height(14.dp))
+                FieldLabel("备注")
+                GlassTextField(value = note, onValueChange = { note = it }, placeholder = "补充说明（可不填）",
+                    singleLine = false, minLines = 1, maxLines = 2,
+                    modifier = Modifier.height(44.dp))
+            }
 
             Spacer(Modifier.height(14.dp))
             Row(Modifier.fillMaxWidth()) {
@@ -188,20 +235,27 @@ fun AddDialog(
                 Box(Modifier.weight(1f)) {
                     GlassButton("保存", primary = true, onClick = {
                         if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
-                        // ★与桌面 addTodo 一致：先做自然语言解析，解析值优先、表单值兜底。
-                        //  「明天9点 #工作 开会 !高 每周」→ due=明天 time=09:00 category=工作 priority=high repeat=weekly
+                        // ★与桌面 addTodo 一致：先做自然语言解析；分项只取解析出的标题，其余继承大项
                         val q = com.xixi.todo.nativeapp.data.QuickInput.parse(
                             text, categories = categories.map { it.name }
                         )
-                        onAdd(
-                            q.title,
-                            q.priority.ifBlank { priority },
-                            q.due.ifBlank { due.trim() },
-                            q.time.ifBlank { time.trim() },
-                            if (q.repeat.isNotBlank()) q.repeat else repeat,
-                            note.trim(),
-                            if (categoryOn) q.category.ifBlank { category } else ""
-                        )
+                        if (chosen != null) {
+                            onAdd(
+                                q.title, chosen.priority, chosen.due, chosen.time,
+                                chosen.repeat, "", chosen.category, chosen.id
+                            )
+                        } else {
+                            onAdd(
+                                q.title,
+                                q.priority.ifBlank { priority },
+                                q.due.ifBlank { due.trim() },
+                                q.time.ifBlank { time.trim() },
+                                if (q.repeat.isNotBlank()) q.repeat else repeat,
+                                note.trim(),
+                                if (categoryOn) q.category.ifBlank { category } else "",
+                                parentId
+                            )
+                        }
                     })
                 }
             }
@@ -1328,7 +1382,7 @@ fun TodoDetailDialog(
                     Spacer(Modifier.weight(1f))
                     if (onAddSubtask != null) {
                         Box(
-                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.BUTTON.dp))
                                 .background(AccentIndigo.copy(alpha = 0.12f))
                                 .safeClickable(onClickLabel = "添加分项", onClick = onAddSubtask)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)

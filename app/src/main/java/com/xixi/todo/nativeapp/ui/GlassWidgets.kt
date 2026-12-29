@@ -211,7 +211,7 @@ fun GlassIconButton(
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .glassStatic(corner = 15, veil = if (active) 0.3f else 0.12f, flat = true, pressed = pressed)
+            .glassStatic(corner = 8, veil = if (active) 0.3f else 0.12f, flat = true, pressed = pressed)
             .safeClickable(
                 interactionSource = interaction,
                 onClickLabel = label,
@@ -345,7 +345,7 @@ fun GlassSegmented(
                     //   一律最高级液态玻璃）—— 改成「重染色玻璃」与主按钮完全同一套材质。
                     .then(
                         if (on) {
-                            Modifier.liquidGlassChip(corner = 15, strong = true)
+                            Modifier.liquidGlassChip(corner = 9, strong = true)
                         } else {
                             Modifier.clip(RoundedCornerShape(10.dp))
                         }

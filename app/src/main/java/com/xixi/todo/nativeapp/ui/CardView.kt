@@ -100,6 +100,9 @@ import java.util.Locale
 
 private val LocalCardReorderModifier = staticCompositionLocalOf<Modifier> { Modifier }
 
+/** 卡片视图用的分项索引（大项 id -> 分项列表），由 CardViewContent 每次组合刷新 */
+private var CARD_KIDS: Map<String, List<Todo>> = emptyMap()
+
 private data class CategoryStyle(val name: String, val color: Color, val symbol: String)
 
 private val DEFAULT_STYLES = listOf(
@@ -284,6 +287,8 @@ private fun CardTaskLine(
 ) {
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
     val cs = todo.cardStyle()
+    val subKids = CARD_KIDS[todo.id].orEmpty()
+    val subProgress = if (subKids.isEmpty()) "" else "↳ ${subKids.count { it.done }}/${subKids.size}"
     // 左滑删除 / 右滑完成 / 长按多选：与普通视图共用 SwipeActionBox 判定
     SwipeActionBox(
         todo = todo,
@@ -321,7 +326,8 @@ private fun CardTaskLine(
                 )
             )
             val hasDate = dateTag != DateTag.NONE && isValidDate(todo.due)
-            val showMeta = hasDate || (!compact && cs.name.isNotBlank()) || (compact && overdue)
+            val showMeta = hasDate || (!compact && cs.name.isNotBlank()) || (compact && overdue) ||
+                subProgress.isNotBlank()
             if (showMeta) {
                 Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,6 +370,11 @@ private fun CardTaskLine(
                         CategoryIcon(cs.symbol, InkMuted, Modifier.size(13.dp))
                         Spacer(Modifier.width(3.dp))
                         Text(cs.name, color = InkMuted, fontSize = Type.TINY, maxLines = 1)
+                    }
+                    if (subProgress.isNotBlank()) {
+                        if (hasDate || showCategoryPill || !compact) Spacer(Modifier.width(5.dp))
+                        Text(subProgress, color = AccentIndigo, fontSize = Type.TINY,
+                            fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -543,13 +554,41 @@ private fun LazyTaskRow(
     todo: Todo, today: String, dateTag: DateTag, showCategoryPill: Boolean,
     compact: Boolean, multiSelect: Boolean, selectedIds: Set<String>, cb: RowCallbacks
 ) {
-    Box(
+    val kids = CARD_KIDS[todo.id].orEmpty()
+    Column(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(Radii.SUB.dp))
             .flatCard(veil = 0.55f, dark = LocalIsDark.current)
     ) {
         CardTaskLine(todo, today, dateTag, showCategoryPill, compact,
             multiSelect, todo.id in selectedIds, cb)
+        // ★2026-12-30 卡片视图也适配分项：大项卡片下缩进列出分项，可直接勾选/看进度
+        if (kids.isNotEmpty()) {
+            kids.sortedWith(compareBy<Todo> { it.done }.thenBy { it.order ?: Int.MAX_VALUE }
+                .thenBy { it.createdAt }).forEach { k ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(start = if (compact) 30.dp else 36.dp, end = 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RoundCheckBox(k.done) {
+                        if (multiSelect) cb.toggleSelect(k.id) else cb.toggle(k)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        k.title,
+                        color = if (k.done) InkMuted else InkSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (k.done) TextDecoration.LineThrough else null,
+                        modifier = Modifier.weight(1f).safeClickable(
+                            onClick = if (multiSelect) ({ cb.toggleSelect(k.id) }) else ({ cb.detail(k) })
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -920,7 +959,7 @@ private fun WeekList(
                         fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal)
                     if (isToday) {
                         Spacer(Modifier.width(5.dp))
-                        Box(Modifier.clip(RoundedCornerShape(999.dp))
+                        Box(Modifier.clip(RoundedCornerShape(Radii.PILL.dp))
                             .background(AccentIndigo.copy(alpha = 0.14f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)) {
                             Text("今天", color = AccentIndigo, fontSize = Type.MICRO, fontWeight = FontWeight.Bold)
@@ -1149,6 +1188,7 @@ private fun DonePage(
 @Composable
 fun CardViewContent(
     todos: List<Todo>,
+    allTodos: List<Todo> = todos,
     categories: List<CategoryDef>,
     categoryOn: Boolean,
     tab: String,
@@ -1163,6 +1203,7 @@ fun CardViewContent(
     onCommitReorder: () -> Unit = {}
 ) {
     ACTIVE_STYLES = stylesOf(categories)
+    CARD_KIDS = allTodos.filter { it.parentId.isNotBlank() }.groupBy { it.parentId }
     // ★不能用 remember{} 无 key 捕获 todos：调用方传的是过滤后的新 List，
     //   启动首帧为空会被永久缓存，导致数据加载后仍显示 0 项（2026-12-30 修复）
     val sorted = sortTodos(todos)

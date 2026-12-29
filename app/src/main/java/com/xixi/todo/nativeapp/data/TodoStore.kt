@@ -287,6 +287,15 @@ object TodoStore {
         // ★选错文件（如 [] / ["hello"] / 别的 App 的 JSON）不能把所有数据清空
         // 空数组是合法备份（桌面导出的 {"version":3,"todos":[]} 也要能导入）
         if (obj == null && trimmed != "[]" && out.isEmpty()) return null
+        // ★同步/导入兜底：父项不存在（另一端删了大项）或自指的分项，清掉 parentId 变回普通待办，
+        //   否则会被「只显示大项」过滤掉，看着像数据丢了
+        val rootIds = out.filter { it.parentId.isBlank() }.map { it.id }.toHashSet()
+        for (i in out.indices) {
+            val p = out[i].parentId
+            if (p.isNotBlank() && (p == out[i].id || p !in rootIds)) {
+                out[i] = out[i].copy(parentId = "")
+            }
+        }
         out
     } catch (t: Throwable) {
         android.util.Log.e(TAG, "解析待办失败", t)

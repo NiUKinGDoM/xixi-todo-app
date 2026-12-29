@@ -776,6 +776,7 @@ fun TodoApp(
                         if (cardViewOn) {
                             CardViewContent(
                                 todos = todos.filter { it.parentId.isBlank() },
+                                allTodos = todos,
                                 categories = categories,
                                 categoryOn = categoryOn,
                                 tab = cardTab,
@@ -973,14 +974,14 @@ fun TodoApp(
                     persist()
                 }
             },
-            onAddSubtask = {
+            onAddSubtask = if (todo.done) null else ({
                 pendingAddParent = todo.id
                 pendingAddParentTitle = todo.title
                 pendingAddCategory = todo.category
                 pendingAddDue = todo.due
                 detailTodo = null
                 showAdd = true
-            }
+            })
         )
     }
     // 更新提示
@@ -1023,8 +1024,11 @@ fun TodoApp(
             initialCategory = pendingAddCategory,
             initialDue = pendingAddDue,
             parentTitle = pendingAddParentTitle,
-            onAdd = { title, priority, due, time, repeat, note, category ->
-                val parentId = pendingAddParent
+            parents = todos.filter { it.parentId.isBlank() && !it.done },
+            initialParentId = pendingAddParent,
+            onAdd = { title, priority, due, time, repeat, note, category, pickedParentId ->
+                // 弹窗内选择的大项优先；未选时兼容从详情「添加分项」进入的预置归属
+                val parentId = pickedParentId.ifBlank { pendingAddParent }
                 todos.add(
                     0, Todo(
                         id = "t" + System.currentTimeMillis().toString(36) + (Math.random() * 1e6).toInt().toString(),
