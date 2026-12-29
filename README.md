@@ -53,8 +53,9 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 ## 更新机制
 
 1. **检查**：每次启动延迟 1.5 秒自动查；设置 →「检测更新」也能手动查。离线不查、不报错。
-2. **节点**：jsDelivr 三节点串行读 `version-android.json`；某个节点返回旧版本（缓存脏）会跳过，
-   不拿它判断「已是最新」；全脏才回退 GitHub API 发布列表。
+2. **节点**：按 ghfast.top → gh-proxy.com → raw.githubusercontent.com → jsDelivr 三节点串行读
+   `version-android.json`（带小时级时间戳绕缓存）；返回旧版本（缓存脏）会跳过，
+   不拿它判断「已是最新」；全失败才回退 GitHub API 发布列表。
 3. **下载**：gh-proxy → gh.xmly → 官方直链串行；断点续传（`.part` + Range），
    关弹窗/切页面/锁屏都在后台继续下。
 4. **校验**：包名 + 签名证书 SHA-256 双校验，对不上直接丢弃（防止被换成别的包）。
@@ -87,7 +88,7 @@ Debug 包用固定 debug 签名，签名指纹锚在
 ## 测试
 
 ```bash
-python tools/check_liquid.py   # Liquid 玻璃静态检查（47 项）
+python tools/check_liquid.py   # Liquid 玻璃静态检查（79 项）
 python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
