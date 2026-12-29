@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.6.4**（versionCode 70）
-- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=70 → `1.0.6.4`）
+- 当前版本：**v1.0.6.5**（versionCode 71）
+- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=71 → `1.0.6.5`）
 
 ## 下载与安装
 
@@ -117,6 +117,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.6.5
+- **优化**：添加按钮材质与底栏完全统一，共用同一套双层阴影、模糊折射与顶部细高光
+- **修复**：去掉添加待办弹窗里多余的「添加分项（可选）」归属选择，分项按钮与连续添加保留
 
 ### v1.0.6.4
 - **优化**：底栏拖动橡皮筋位移改为绘制期 State 直写，消除每帧协程调度，滑动更稳

@@ -129,8 +129,8 @@ fun AddDialog(
             else categories.first().name
         )
     }
-    // ★参考成熟待办（滴答/提醒事项）：添加时就能直接选「归属大项」；选了就只填标题，
-    //   时间 / 优先级 / 分类 / 重复全部跟随大项，不要求用户重复设置
+    // 分项归属由「添加分项」按钮 / 详情入口通过 intentParentId 直接进入，
+    // 弹窗里不再展示可选归属大项；进入分项模式后只填标题，其余跟随大项
     var parentId by remember { mutableStateOf(initialParentId) }
     var showPicker by remember { mutableStateOf(false) }
     var showRepeat by remember { mutableStateOf(false) }
@@ -168,34 +168,6 @@ fun AddDialog(
                 placeholder = if (isSub) "分项要做什么" else "要做什么",
                 singleLine = false, minLines = 2, maxLines = 3,
                 modifier = Modifier.height(62.dp))
-
-            if (parents.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                FieldLabel("添加分项（可选，选中后只填内容）")
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    @Composable
-                    fun parentChip(label: String, on: Boolean, color: Color, onClick: () -> Unit) {
-                        Box(
-                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.PILL.dp))
-                                .background(color.copy(alpha = if (on) 0.20f else 0.08f))
-                                .then(if (on) Modifier.border(1.dp, color.copy(alpha = 0.55f),
-                                    androidx.compose.foundation.shape.RoundedCornerShape(Radii.PILL.dp)) else Modifier)
-                                .safeClickable { onClick() }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(label, color = if (on) color else InkSecondary, fontSize = 12.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-                        }
-                    }
-                    parentChip("独立待办", parentId.isBlank(), AccentIndigo) { parentId = "" }
-                    parents.forEach { p ->
-                        parentChip("↳ " + p.title.take(10), parentId == p.id, AccentIndigo) { parentId = p.id }
-                    }
-                }
-            }
 
             if (isSub) {
                 // ★分项只填任务标题：时间 / 优先级 / 分类 / 重复跟大项走

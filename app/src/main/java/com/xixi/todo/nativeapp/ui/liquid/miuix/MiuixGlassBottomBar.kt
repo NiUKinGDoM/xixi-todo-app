@@ -327,18 +327,26 @@ fun MiuixGlassBottomBar(
                     scaleX = bulge; scaleY = bulge
                 }
                 .alpha(if (hideAddButton) 0f else 1f)
+                // ★与底栏完全同一套材质：双层柔和阴影 + vibrancy + blur(4dp) + lens(20dp)
+                //   + 顶部细高光，仅形状不同（独立圆钮），不再单独一套折射参数
                 .dropShadow(pillShape, Shadow(
-                    radius = 16.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 6.dp),
+                    radius = 24.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
                     color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
+                .dropShadow(pillShape, Shadow(
+                    radius = 3.dp, offset = androidx.compose.ui.unit.DpOffset(0.dp, 1.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
                 .then(
                     if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
                         backdrop = backdrop, shape = { pillShape },
                         effects = {
                             vibrancy()
                             blur(4.dp.toPx(), 4.dp.toPx())
-                            lens(refractionHeight = 24.dp.toPx(), refractionAmount = 24.dp.toPx())
+                            lens(refractionHeight = 20.dp.toPx(), refractionAmount = 20.dp.toPx())
                         },
-                        onDrawSurface = { drawRect(containerColor) }
+                        onDrawSurface = { drawRect(containerColor) },
+                        onDrawFront = {
+                            drawEdgeStroke(shape = pillShape, stroke = pillSpecular, alpha = 0.75f)
+                        }
                     ) else Modifier.background(containerColor, pillShape)
                 )
                 .safeClickableAdd(onAdd),

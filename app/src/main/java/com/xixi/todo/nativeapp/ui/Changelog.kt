@@ -11,6 +11,11 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.5", "2026-12-30",
+            optimized = listOf(
+                "添加按钮材质与底栏完全统一：共用双层柔和阴影、vibrancy + blur(4dp) + lens(20dp) 与顶部细高光"),
+            fixed = listOf(
+                "去掉添加待办弹窗里多余的「添加分项（可选）」归属选择，分项按钮与连续添加保留")),
         VersionNote("v1.0.6.4", "2026-12-30",
             optimized = listOf(
                 "底栏拖动橡皮筋位移改为绘制期 State 直写，消除每帧协程调度，滑动更稳",
