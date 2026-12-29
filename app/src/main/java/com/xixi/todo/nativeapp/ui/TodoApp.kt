@@ -179,6 +179,9 @@ fun TodoApp(
     var showCategoryManager by remember { mutableStateOf(false) }
     var pendingAddCategory by remember { mutableStateOf("") }
     var pendingAddDue by remember { mutableStateOf("") }
+    // ★添加分项时临时记住归属的大项（从详情弹窗的「＋ 添加分项」进入）
+    var pendingAddParent by remember { mutableStateOf("") }
+    var pendingAddParentTitle by remember { mutableStateOf("") }
     // ★桌面长按 App 图标「新建待办」快捷方式：MainActivity 收到 action 后自增请求号
     LaunchedEffect(ShortcutRoute.newTodoRequests) {
         if (ShortcutRoute.newTodoRequests > 0) {
@@ -342,12 +345,15 @@ fun TodoApp(
     /** 删除并记下原位置，5 秒内可通过撤销小条恢复；不弹确认框 */
     fun deleteTodos(ids: Set<String>) {
         if (ids.isEmpty()) return
+        // 删大项时连带删其分项，避免留下找不到父项的孤儿
+        val allIds = ids.toMutableSet()
+        todos.filter { it.parentId in allIds }.forEach { allIds.add(it.id) }
         val removed = mutableListOf<Pair<Int, Todo>>()
         val it = todos.iterator()
         var idx = 0
         while (it.hasNext()) {
             val t = it.next()
-            if (t.id in ids) {
+            if (t.id in allIds) {
                 removed.add(idx to t)
                 it.remove()
             } else idx++
@@ -398,6 +404,23 @@ fun TodoApp(
         if (changed) persist()
     }
 
+    /** 卡片视图长按拖拽：把 moving 移到 target 的全局位置，只改内存，松手时由 commit 持久化 */
+    fun moveTodoBefore(movingId: String, targetId: String) {
+        if (movingId == targetId) return
+        val orderIds = sortTodos(todos.toList()).map { it.id }.toMutableList()
+        val from = orderIds.indexOf(movingId)
+        val to = orderIds.indexOf(targetId)
+        if (from < 0 || to < 0 || from == to) return
+        orderIds.removeAt(from)
+        orderIds.add(to.coerceIn(0, orderIds.size), movingId)
+        val rank = orderIds.withIndex().associate { it.value to it.index }
+        for (i in todos.indices) {
+            val t = todos[i]
+            val o = rank[t.id] ?: continue
+            if (t.order != o) todos[i] = t.copy(order = o)
+        }
+    }
+
     fun persistCategories() {
         categoryPushJob?.cancel()
         scope.launch {
@@ -413,14 +436,35 @@ fun TodoApp(
     }
 
     /** 勾选完成 / 重复任务滚到下一次（卡片视图与原界面共用） */
-    fun toggleDone(todo: Todo) {
+    /** 勾选/取消待办；大项完成或恢复时联动其分项（与桌面 toggle 一致） */
+    fun toggleTodo(todo: Todo) {
         val i = todos.indexOfFirst { it.id == todo.id }
-        if (i >= 0) {
-            todos[i] = if (todos[i].done) todos[i].copy(done = false, doneAt = null)
-            else advanceRepeat(todos[i])
-            persist()
+        if (i < 0) return
+        val t = todos[i]
+        if (t.parentId.isBlank()) {
+            if (t.done) {
+                todos[i] = t.copy(done = false, doneAt = null)
+                for (j in todos.indices) {
+                    val k = todos[j]
+                    if (k.parentId == t.id && k.done) todos[j] = k.copy(done = false, doneAt = null)
+                }
+            } else {
+                todos[i] = advanceRepeat(t)
+                val nowT = System.currentTimeMillis()
+                for (j in todos.indices) {
+                    val k = todos[j]
+                    if (k.parentId == t.id && !k.done) todos[j] = k.copy(done = true, doneAt = nowT)
+                }
+            }
+        } else {
+            todos[i] = if (t.done) t.copy(done = false, doneAt = null)
+                        else t.copy(done = true, doneAt = System.currentTimeMillis())
         }
+        persist()
     }
+
+    /** 兼容旧调用点 */
+    fun toggleDone(todo: Todo) = toggleTodo(todo)
 
     /** 切换星标/置顶（卡片视图与原界面共用） */
     fun togglePin(todo: Todo) {
@@ -590,7 +634,8 @@ fun TodoApp(
         }
     }
 
-    val visible = filterTodos(todos, filter)
+    // ★分项跟随大项缩进显示，不单独进主列表；卡片视图也只显示大项
+    val visible = filterTodos(todos.filter { it.parentId.isBlank() }, filter)
 
     // ★切页回顶：必须在 filter 变化、列表重组完成后再滚，否则 scrollToItem(0)
     //   打在旧列表上（上一版就栽在这：点了没反应，得再双击一次）。
@@ -730,7 +775,7 @@ fun TodoApp(
 
                         if (cardViewOn) {
                             CardViewContent(
-                                todos = todos,
+                                todos = todos.filter { it.parentId.isBlank() },
                                 categories = categories,
                                 categoryOn = categoryOn,
                                 tab = cardTab,
@@ -740,7 +785,9 @@ fun TodoApp(
                                 selectedIds = selectedIds,
                                 onExitMulti = cardExitMulti,
                                 onAdd = cardAdd,
-                                onSelectTab = cardSelectTab
+                                onSelectTab = cardSelectTab,
+                                onMoveTodo = { a, b -> moveTodoBefore(a, b) },
+                                onCommitReorder = { persist() }
                             )
                         } else {
                         MainContent(
@@ -760,15 +807,8 @@ fun TodoApp(
                             allTodos = todos,
                             filter = filter,
                             onToggle = { todo ->
-                                // Checkbox 走 Material 点击、不带震动，这里补上（默认开）
                                 SafeTap.tap(hapticView)
-                                val i = todos.indexOfFirst { it.id == todo.id }
-                                if (i >= 0) {
-                                    todos[i] = if (todos[i].done) {
-                                        todos[i].copy(done = false, doneAt = null)
-                                    } else advanceRepeat(todos[i])
-                                    persist()
-                                }
+                                toggleTodo(todo)
                             },
                             onPin = { todo ->
                                 val i = todos.indexOfFirst { it.id == todo.id }
@@ -862,9 +902,17 @@ fun TodoApp(
                     onSelect = { key ->
                         if (cardViewOn) {
                             if (key == cardTab) {
-                                refreshData()
-                                scope.launch { cardLazyState.animateScrollToItem(0) }
-                                AppToast.show("已回到顶部")
+                                // 双击当前按钮：不在默认栏 → 先回默认栏「星标」；已在默认栏 → 回顶刷新
+                                if (cardTab != "star") {
+                                    cardTab = "star"
+                                    multiSelect = false; selectedIds = emptySet()
+                                    scope.launch { cardLazyState.scrollToItem(0) }
+                                    AppToast.show("已回到默认栏")
+                                } else {
+                                    refreshData()
+                                    scope.launch { cardLazyState.animateScrollToItem(0) }
+                                    AppToast.show("已回到顶部")
+                                }
                             } else {
                                 cardTab = key
                                 multiSelect = false; selectedIds = emptySet()
@@ -908,13 +956,31 @@ fun TodoApp(
     if (showGuide) {
         FirstRunGuideDialog(onDismiss = { showGuide = false })
     }
-    // 待办详情（只读）
+    // 待办详情（含分项列表与「＋ 添加分项」入口）
     detailTodo?.let { todo ->
+        val kids = todos.filter { it.parentId == todo.id }
         TodoDetailDialog(
             todo,
             onClose = { detailTodo = null },
             onEdit = { editing = it; detailTodo = null },
-            onDelete = { deleteTodos(setOf(it.id)); detailTodo = null }
+            onDelete = { deleteTodos(setOf(it.id)); detailTodo = null },
+            subtasks = kids,
+            onToggleSubtask = { k ->
+                val i = todos.indexOfFirst { it.id == k.id }
+                if (i >= 0) {
+                    todos[i] = if (todos[i].done) todos[i].copy(done = false, doneAt = null)
+                                else todos[i].copy(done = true, doneAt = System.currentTimeMillis())
+                    persist()
+                }
+            },
+            onAddSubtask = {
+                pendingAddParent = todo.id
+                pendingAddParentTitle = todo.title
+                pendingAddCategory = todo.category
+                pendingAddDue = todo.due
+                detailTodo = null
+                showAdd = true
+            }
         )
     }
     // 更新提示
@@ -947,26 +1013,35 @@ fun TodoApp(
     }
     if (showAdd) {
         AddDialog(
-            onDismiss = { showAdd = false },
+            onDismiss = {
+                showAdd = false
+                pendingAddParent = ""
+                pendingAddParentTitle = ""
+            },
             categoryOn = categoryOn,
             categories = categories,
             initialCategory = pendingAddCategory,
             initialDue = pendingAddDue,
+            parentTitle = pendingAddParentTitle,
             onAdd = { title, priority, due, time, repeat, note, category ->
+                val parentId = pendingAddParent
                 todos.add(
                     0, Todo(
                         id = "t" + System.currentTimeMillis().toString(36) + (Math.random() * 1e6).toInt().toString(),
                         title = title, priority = priority,
                         due = due, time = time,
                         repeat = repeat, note = note,
-                        category = if (categoryOn) category else ""
+                        category = if (categoryOn) category else "",
+                        parentId = parentId
                     )
                 )
                 persist()
                 showAdd = false
                 pendingAddCategory = ""
                 pendingAddDue = ""
-                AppToast.show("已添加")
+                pendingAddParent = ""
+                pendingAddParentTitle = ""
+                AppToast.show(if (parentId.isNotBlank()) "已添加分项" else "已添加")
             }
         )
     }

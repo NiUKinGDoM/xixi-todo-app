@@ -37,7 +37,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -74,6 +77,7 @@ import com.xixi.todo.nativeapp.ui.theme.Palette
 import com.xixi.todo.nativeapp.ui.theme.Radii
 import com.xixi.todo.nativeapp.ui.theme.Type
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -93,6 +97,8 @@ import java.util.Locale
      · 月视图日历格用分类色小圆点，下方选中日列完整任务
      · 年视图 12 月紧凑卡，点月份直达该月日历，不再长滚动空卡
    ============================================================ */
+
+private val LocalCardReorderModifier = staticCompositionLocalOf<Modifier> { Modifier }
 
 private data class CategoryStyle(val name: String, val color: Color, val symbol: String)
 
@@ -307,9 +313,9 @@ private fun CardTaskLine(
                 maxLines = 2,
                 textDecoration = if (todo.done) TextDecoration.LineThrough else null,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.safeCombinedClickable(
-                    onLongClickLabel = "进入多选",
-                    onLongClick = if (multiSelect) null else ({ if (!swiping) cb.enterMulti(todo.id) }),
+                // ★长按不再进多选（让位给卡片视图长按拖拽排序）；点标题看详情
+                modifier = Modifier.safeClickable(
+                    onClickLabel = "查看详情",
                     onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
                               else ({ if (!swipeConsumedClick && !swiping) cb.detail(todo) })
                 )
@@ -519,7 +525,7 @@ private fun PlanSeg(current: String, onSelect: (String) -> Unit) {
             val selected = current == key
             Box(
                 Modifier
-                    .then(if (selected) Modifier.glassStatic(corner = 14, veil = 0f, flat = true,
+                    .then(if (selected) Modifier.glassStatic(corner = 9, veil = 0f, flat = true,
                         pressed = false) else Modifier)
                     .safeClickable { onSelect(key) }
                     .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -618,7 +624,7 @@ private fun StarPage(
         }
         Spacer(Modifier.height(6.dp))
         LazyColumn(
-            Modifier.fillMaxWidth().weight(1f),
+            Modifier.fillMaxWidth().weight(1f).then(LocalCardReorderModifier.current),
             state = listState,
             contentPadding = PaddingValues(bottom = 80.dp)
         ) {
@@ -633,7 +639,7 @@ private fun StarPage(
                             onLabelClick = { onExitMulti(); selectedCategory = "" },
                             onAdd = { onAdd(cs.name) })
                     }
-                    items(list, key = { "cat-${cs.name}-${it.id}" }) { t ->
+                    items(list, key = { it.id }) { t ->
                         LazyTaskRow(t, today, DateTag.SHORT, true, false, multiSelect, selectedIds, cb)
                     }
                     if (list.isEmpty()) {
@@ -683,13 +689,13 @@ private fun StarPage(
                 item(key = "head-star") {
                     LazySectionHeader("星标", AccentIndigo, "${pinned.size} 项", onAdd = { onAdd(null) })
                 }
-                items(pinned, key = { "star-${it.id}" }) { t ->
+                items(pinned, key = { it.id }) { t ->
                     LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb)
                 }
                 item(key = "head-other") {
                     LazySectionHeader("其他待办", Palette.blue, "${others.size} 项", onAdd = { onAdd(null) })
                 }
-                items(others, key = { "other-${it.id}" }) { t ->
+                items(others, key = { it.id }) { t ->
                     LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb)
                 }
                 if (active.isEmpty()) {
@@ -787,18 +793,18 @@ private fun PlanPage(
                         selectedDay = ym.atDay(minOf(selectedDay.dayOfMonth, ym.lengthOfMonth()))
                     }
                 }
-                Box(Modifier.size(34.dp).glassStatic(corner = 17, veil = 0.30f, flat = true)
+                Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.30f, flat = true)
                     .safeClickable { shift(-1) }, contentAlignment = Alignment.Center) {
                     Text("‹", color = Ink, fontSize = Type.H3)
                 }
                 Spacer(Modifier.width(6.dp))
-                Box(Modifier.glassStatic(corner = 15, veil = 0.30f, flat = true)
+                Box(Modifier.glassStatic(corner = 9, veil = 0.30f, flat = true)
                     .safeClickable { anchor = LocalDate.now(); selectedDay = LocalDate.now() }
                     .padding(horizontal = 10.dp, vertical = 8.dp)) {
                     Text(if (mode == "year") "今年" else "今天", color = Ink, fontSize = Type.TINY)
                 }
                 Spacer(Modifier.width(6.dp))
-                Box(Modifier.size(34.dp).glassStatic(corner = 17, veil = 0.30f, flat = true)
+                Box(Modifier.size(34.dp).glassStatic(corner = 9, veil = 0.30f, flat = true)
                     .safeClickable { shift(1) }, contentAlignment = Alignment.Center) {
                     Text("›", color = Ink, fontSize = Type.H3)
                 }
@@ -806,7 +812,7 @@ private fun PlanPage(
         }
         Spacer(Modifier.height(10.dp))
         LazyColumn(
-            Modifier.fillMaxWidth().weight(1f),
+            Modifier.fillMaxWidth().weight(1f).then(LocalCardReorderModifier.current),
             state = listState,
             contentPadding = PaddingValues(bottom = 80.dp)
         ) {
@@ -835,7 +841,7 @@ private fun PlanPage(
                                 modifier = Modifier.padding(start = 24.dp, top = 8.dp))
                         }
                     } else {
-                        items(dayList, key = { "md-${it.id}" }) { t ->
+                        items(dayList, key = { it.id }) { t ->
                             LazyTaskRow(t, today, DateTag.NONE, true, false, multiSelect, selectedIds, cb)
                         }
                     }
@@ -855,14 +861,14 @@ private fun PlanPage(
                         LazySectionHeader("未设日期", Palette.blue, "${undated.size} 项",
                             onAdd = { onAdd(null, null) })
                     }
-                    items(undated, key = { "au-${it.id}" }) { t ->
+                    items(undated, key = { it.id }) { t ->
                         LazyTaskRow(t, today, DateTag.NONE, false, false, multiSelect, selectedIds, cb)
                     }
                     item(key = "all-head-2") {
                         LazySectionHeader("按日期", Palette.teal, "${dated.size} 项",
                             onAdd = { onAdd(null, null) })
                     }
-                    items(dated, key = { "ad-${it.id}" }) { t ->
+                    items(dated, key = { it.id }) { t ->
                         LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb)
                     }
                 }
@@ -896,8 +902,9 @@ private fun WeekList(
             val ds = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
             val dayAll = todos.filter { it.due == ds }
             val isToday = ds == today
-            Column(Modifier.fillMaxWidth()
-                .then(if (isToday) Modifier.background(AccentIndigo.copy(alpha = 0.10f)) else Modifier)) {
+            // ★2026-12-30 去掉今天整行深色底（深色主题下像一块脏色片，且把卡片圆角切断）；
+            //   改为日期旁一个小「今天」胶囊标记，其余与别的天一致
+            Column(Modifier.fillMaxWidth()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -908,7 +915,17 @@ private fun WeekList(
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) { Text(dayNames[idx], color = DAY_COLORS[idx], fontSize = Type.TINY, fontWeight = FontWeight.Bold) }
                     Spacer(Modifier.width(6.dp))
-                    Text("${d.dayOfMonth}日", color = if (isToday) AccentIndigo else InkMuted, fontSize = Type.TINY)
+                    Text("${d.dayOfMonth}日", color = if (isToday) AccentIndigo else InkMuted,
+                        fontSize = Type.TINY,
+                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal)
+                    if (isToday) {
+                        Spacer(Modifier.width(5.dp))
+                        Box(Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(AccentIndigo.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)) {
+                            Text("今天", color = AccentIndigo, fontSize = Type.MICRO, fontWeight = FontWeight.Bold)
+                        }
+                    }
                     Spacer(Modifier.weight(1f))
                     if (dayAll.isNotEmpty()) {
                         Text("${dayAll.size} 项", color = InkMuted, fontSize = Type.TINY)
@@ -1111,7 +1128,7 @@ private fun DonePage(
 ) {
     val done = todos.filter { it.done }
     LazyColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().then(LocalCardReorderModifier.current),
         state = listState,
         contentPadding = PaddingValues(bottom = 80.dp)
     ) {
@@ -1121,7 +1138,7 @@ private fun DonePage(
                     modifier = Modifier.padding(start = 24.dp, top = 36.dp))
             }
         } else {
-            items(done, key = { "done-${it.id}" }) { t ->
+            items(done, key = { it.id }) { t ->
                 LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb)
             }
         }
@@ -1141,10 +1158,14 @@ fun CardViewContent(
     selectedIds: Set<String>,
     onExitMulti: () -> Unit,
     onAdd: (String?, String?) -> Unit,
-    onSelectTab: (String) -> Unit
+    onSelectTab: (String) -> Unit,
+    onMoveTodo: (String, String) -> Unit = { _, _ -> },
+    onCommitReorder: () -> Unit = {}
 ) {
     ACTIVE_STYLES = stylesOf(categories)
-    val sorted by remember { derivedStateOf { sortTodos(todos.toList()) } }
+    // ★不能用 remember{} 无 key 捕获 todos：调用方传的是过滤后的新 List，
+    //   启动首帧为空会被永久缓存，导致数据加载后仍显示 0 项（2026-12-30 修复）
+    val sorted = sortTodos(todos)
     // 不用 remember：App 跨零点常驻时「今天」必须跟着变，否则计划页会停在昨天
     val today = java.time.LocalDate.now().toString()
     val hapticView = LocalView.current
@@ -1152,6 +1173,15 @@ fun CardViewContent(
     val liveTab by rememberUpdatedState(tab)
     val liveSelect by rememberUpdatedState(onSelectTab)
     var swipeAccum by remember { mutableFloatStateOf(0f) }
+    // ★卡片视图长按拖拽排序：挂在各页 LazyColumn 上（坐标系才能与 visibleItemsInfo 对齐）
+    val draggingId = remember { mutableStateOf<String?>(null) }
+    val reorderModifier = Modifier.longPressTodoReorder(
+        listState = scrollState,
+        draggingId = draggingId,
+        validIds = sorted.map { it.id },
+        onMove = { a, b -> onMoveTodo(a, b) },
+        onCommit = { onCommitReorder() }
+    )
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         detectHorizontalDragGestures(
             onHorizontalDrag = { change, dragAmount ->
@@ -1172,6 +1202,7 @@ fun CardViewContent(
             onDragCancel = { swipeAccum = 0f }
         )
     }) {
+        CompositionLocalProvider(LocalCardReorderModifier provides reorderModifier) {
         Column(
             Modifier.fillMaxSize()
                 .statusBarsPadding()
@@ -1184,6 +1215,7 @@ fun CardViewContent(
                 else -> StarPage(sorted, categoryOn, today, cb, scrollState,
                     multiSelect, selectedIds, onExitMulti, onAdd = { onAdd(it, null) })
             }
+        }
         }
     }
 }

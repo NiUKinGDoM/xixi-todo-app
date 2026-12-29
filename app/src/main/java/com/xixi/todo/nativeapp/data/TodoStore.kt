@@ -37,7 +37,9 @@ data class Todo(
     val doneCount: Int = 0,
     val lastDoneAt: Long? = null,
     /** 卡片视图分类名；空串表示归入默认「收集箱」。两端 todos.json 共用此字段。 */
-    val category: String = ""
+    val category: String = "",
+    /** 分项归属的大项 id；空串=大项。两端 todos.json 共用（桌面 app.js parentId）。 */
+    val parentId: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -55,6 +57,7 @@ data class Todo(
         if (doneCount > 0) put("doneCount", doneCount)
         if (lastDoneAt != null) put("lastDoneAt", lastDoneAt)
         if (category.isNotBlank()) put("category", category)
+        if (parentId.isNotBlank()) put("parentId", parentId)
     }
 
     companion object {
@@ -81,7 +84,8 @@ data class Todo(
                 doneAt = if (o.has("doneAt") && !o.isNull("doneAt")) o.optLong("doneAt") else null,
                 doneCount = o.optInt("doneCount", 0).coerceAtLeast(0),
                 lastDoneAt = if (o.has("lastDoneAt") && !o.isNull("lastDoneAt")) o.optLong("lastDoneAt") else null,
-                category = o.optString("category", "").trim().take(12)
+                category = o.optString("category", "").trim().take(12),
+                parentId = o.optString("parentId", "").trim().take(40)
             )
         }
 

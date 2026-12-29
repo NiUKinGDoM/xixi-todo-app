@@ -105,7 +105,8 @@ fun AddDialog(
     categoryOn: Boolean = false,
     initialCategory: String = "",
     initialDue: String = "",
-    categories: List<CategoryDef> = Categories.DEFAULT
+    categories: List<CategoryDef> = Categories.DEFAULT,
+    parentTitle: String = ""
 ) {
     var text by remember { mutableStateOf("") }
     var priority by remember { mutableStateOf("medium") }
@@ -137,8 +138,15 @@ fun AddDialog(
 
     dialogScope(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            DialogTitle("添加待办")
+            DialogTitle(if (parentTitle.isNotBlank()) "添加分项" else "添加待办")
             Spacer(Modifier.height(10.dp))
+            if (parentTitle.isNotBlank()) {
+                Text(
+                    "归属大项：${parentTitle.take(18)}",
+                    color = AccentIndigo, fontSize = 12.sp, maxLines = 1,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
             FieldLabel("内容")
             GlassTextField(value = text, onValueChange = { text = it }, placeholder = "要做什么",
                 singleLine = false, minLines = 2, maxLines = 3,
@@ -1268,7 +1276,10 @@ fun TodoDetailDialog(
     todo: Todo,
     onClose: () -> Unit,
     onEdit: ((Todo) -> Unit)? = null,
-    onDelete: ((Todo) -> Unit)? = null
+    onDelete: ((Todo) -> Unit)? = null,
+    subtasks: List<Todo> = emptyList(),
+    onToggleSubtask: ((Todo) -> Unit)? = null,
+    onAddSubtask: (() -> Unit)? = null
 ) {
     val repeatText = when (todo.repeat) {
         "daily" -> "每天"; "weekday" -> "工作日"; "weekly" -> "每周"
@@ -1304,6 +1315,45 @@ fun TodoDetailDialog(
                     Text(value, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 }
                 if (i != rows.lastIndex) Spacer(Modifier.height(6.dp))
+            }
+            if (todo.parentId.isBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("分项", color = InkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (subtasks.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("${subtasks.count { it.done }}/${subtasks.size}",
+                            color = AccentIndigo, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (onAddSubtask != null) {
+                        Box(
+                            Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                .background(AccentIndigo.copy(alpha = 0.12f))
+                                .safeClickable(onClickLabel = "添加分项", onClick = onAddSubtask)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) { Text("＋ 添加分项", color = AccentIndigo, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                if (subtasks.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    subtasks.forEach { k ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RoundCheckBox(k.done) { onToggleSubtask?.invoke(k) }
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                k.title,
+                                color = if (k.done) InkMuted else Ink,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(18.dp))
             // ★窄卡片隐藏行内三钮，编辑/删除入口补在详情弹窗里
@@ -1364,7 +1414,7 @@ fun ChangelogDialog(onDismiss: () -> Unit) {
                                 Spacer(Modifier.width(6.dp))
                                 Text("最新", color = com.xixi.todo.nativeapp.ui.theme.AccentIndigo,
                                     fontSize = 9.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
                                         .background(com.xixi.todo.nativeapp.ui.theme.AccentIndigo.copy(alpha = 0.12f))
                                         .padding(horizontal = 5.dp, vertical = 1.dp))
                             }

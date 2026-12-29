@@ -4,6 +4,7 @@
     <shortcut
         android:shortcutId="new_todo"
         android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
         android:shortcutShortLabel="@string/shortcut_new_todo_short"
         android:shortcutLongLabel="@string/shortcut_new_todo_long">
         <intent

@@ -250,10 +250,10 @@ check("月历节日标注公历与农历节日",
       and "Festivals.of(d)" in _card and "Festivals.of(selectedDay)" in _card)
 check("自动更新补齐国内反代源（ghfast / gh-proxy）",
       "ghfast.top" in _uc and "gh-proxy.com" in _uc)
-check("全站方框统一圆角（圆形勾选钮/选择框 + 小按钮改圆形/胶囊）",
+check("保持方框风格（2026-12-30 用户要求不统一圆角，恢复方框勾选与小圆角按钮）",
       "fun RoundCheckBox(" in _screens and "fun RoundSelectBox(" in _screens
-      and "RoundCheckBox(todo.done)" in _screens and "RoundSelectBox(selected)" in _card
-      and "glassStatic(corner = 17" in read(UI / "TodoChrome.kt"))
+      and "CornerRadius(5.dp.toPx()" in _screens
+      and "const val BUTTON = 12" in read(UI / "theme/Design.kt"))
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

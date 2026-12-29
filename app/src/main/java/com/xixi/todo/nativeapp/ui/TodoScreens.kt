@@ -49,6 +49,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -60,11 +62,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.unit.Density
@@ -152,6 +156,8 @@ fun MainContent(
     var draggingId by remember { mutableStateOf<String?>(null) }
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    // ★拖拽期间只改本地顺序，松手才一次性写 order 并持久化（避免每跨一格就写盘/云同步导致卡顿）
+    var dragOrder by remember { mutableStateOf<List<String>?>(null) }
     val liveDragging by rememberUpdatedState(draggingId)
     val liveDraggingIndex by rememberUpdatedState(draggingIndex)
     val liveTodos by rememberUpdatedState(todos)
@@ -230,6 +236,13 @@ fun MainContent(
             return@Column
         }
 
+        val orderedTodos = remember(todos, dragOrder) {
+            val local = dragOrder
+            if (local == null) todos else {
+                val rank = local.withIndex().associate { it.value to it.index }
+                todos.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).pointerInput(Unit) {
@@ -283,33 +296,42 @@ fun MainContent(
                         }
                         val targetKey = target?.key as? String
                         val moving = liveDragging
-                        if (target != null && targetKey != null && moving != null &&
-                            target.index != liveDraggingIndex && targetKey != moving) {
-                            val ids = liveTodos.map { it.id }.toMutableList()
+                        if (target != null && targetKey != null && moving != null && targetKey != moving) {
+                            val ids = (dragOrder ?: liveTodos.map { it.id }).toMutableList()
                             val from = ids.indexOf(moving)
                             val to = ids.indexOf(targetKey)
-                            if (from >= 0 && to >= 0) {
+                            if (from >= 0 && to >= 0 && from != to) {
                                 ids.removeAt(from)
                                 ids.add(to, moving)
-                                liveReorder(ids)
+                                dragOrder = ids
+                                draggingIndex = to
+                                dragOffsetY = 0f
+                                SafeTap.tap(hapticView)
                             }
-                            draggingIndex = target.index
-                            dragOffsetY = 0f
-                            SafeTap.tap(hapticView)
                         }
                     }
                     if (dragging) {
+                        val finalOrder = dragOrder
                         draggingId = null
                         draggingIndex = -1
                         dragOffsetY = 0f
+                        dragOrder = null
+                        if (finalOrder != null) liveReorder(finalOrder)
                     }
                 }
             },
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)
         ) {
-            items(todos, key = { it.id }) { t ->
+            items(orderedTodos, key = { it.id }) { t ->
                 val isDragging = t.id == draggingId
-                Box(
+                val kids = remember(allTodos, t.id) {
+                    allTodos.filter { it.parentId == t.id }.sortedWith(
+                        compareBy<Todo> { it.done }
+                            .thenBy { it.order ?: Int.MAX_VALUE }
+                            .thenBy { it.createdAt }
+                    )
+                }
+                Column(
                     Modifier.fillMaxWidth()
                         .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
@@ -321,7 +343,15 @@ fun MainContent(
                         }
                 ) {
                     TodoRow(t, today, tomorrow, cb, multiSelect, t.id in selectedIds,
-                        dragEnabled = draggingId == null)
+                        dragEnabled = draggingId == null,
+                        subtaskProgress = if (kids.isEmpty()) "" else "${kids.count { it.done }}/${kids.size}")
+                    kids.forEach { k ->
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.fillMaxWidth().padding(start = 26.dp)) {
+                            TodoRow(k, today, tomorrow, cb, multiSelect, k.id in selectedIds,
+                                dragEnabled = draggingId == null, subtask = true)
+                        }
+                    }
                 }
             }
             // 尾巴留白：唯一一处让位底栏，别在 Column 上再留一遍。
@@ -368,15 +398,15 @@ class RowCallbacks(
 )
 
 /**
- * ★左右滑动作容器（普通视图与卡片视图共用，2026-12-29 重修判定）。
+ * ★左右滑动作容器（2026-12-29 第三次修订：彻底去掉抽搐）。
  *
- * 旧判定的三处毛病：
- *   1. 抬手瞬间不看最终坐标，快速甩动时最后一次 move 未到阈值就漏判
- *   2. 只看位移不看速度，短距离快扫不触发
- *   3. 方向锁定 1.4 倍太松，斜向拖动容易误判成水平、抢走列表竖向滚动
+ * 旧实现抽搐的两个根因：
+ *   1. 松手时先 swiping=false 再协程 snapTo(finalX)：中间一帧读到的还是旧值 0 → 先跳回再弹出
+ *   2. 拖动期间 dragOffset 是组合期读取的 State，每帧重组整行内容
  *
- * 现在：方向锁定须水平 > 竖直 1.6 倍且超过 12dp；抬手补记最终坐标与速度；
- * 位移 >= 84dp 或「>= 40dp 且水平速度 >= 420dp/s」才触发；越过阈值给一次轻震动。
+ * 现在只用一个偏移状态 x 驱动全部动画（拖动/回弹/滑出），且只在 graphicsLayer 与
+ * drawBehind 的绘制阶段读它 —— 拖动零重组；松手直接从当前 x 起算动画，不经过 0；
+ * 删除先滑出屏幕再真删，完成先触发勾选再回弹；越过阈值给一次轻震动。
  */
 @Composable
 fun SwipeActionBox(
@@ -386,51 +416,71 @@ fun SwipeActionBox(
     onToggle: () -> Unit,
     content: @Composable (swiping: Boolean, swipeConsumedClick: Boolean) -> Unit
 ) {
-    val swipeAnim = remember(todo.id) { Animatable(0f) }
-    var dragOffset by remember(todo.id) { mutableFloatStateOf(0f) }
+    var x by remember(todo.id) { mutableFloatStateOf(0f) }
+    var rowWidth by remember(todo.id) { mutableFloatStateOf(0f) }
     var swiping by remember(todo.id) { mutableStateOf(false) }
     var swipeConsumedClick by remember(todo.id) { mutableStateOf(false) }
     val swipeScope = rememberCoroutineScope()
+    val animJob = remember(todo.id) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val density = LocalDensity.current
     val hapticView = LocalView.current
     val threshold = with(density) { 84.dp.toPx() }
     val flingDistance = with(density) { 40.dp.toPx() }
     val flingVelocity = with(density) { 420.dp.toPx() }
     val slop = with(density) { 12.dp.toPx() }
-    val shownX = if (swiping) dragOffset else swipeAnim.value
+    val maxPull = threshold * 1.5f
+    val maxDamp = threshold * 1.1f
 
-    Box(Modifier.fillMaxWidth()) {
-        if (shownX != 0f && enabled) {
-            val p = (kotlin.math.abs(shownX) / threshold).coerceIn(0f, 1f)
-            Row(
-                Modifier.matchParentSize()
-                    .clip(RoundedCornerShape(Radii.SUB))
-                    .background(
-                        if (shownX < 0f) Color(0xFFFF5A5F).copy(alpha = 0.14f + 0.26f * p)
-                        else Color(0xFF35C08A).copy(alpha = 0.14f + 0.26f * p)
+    Box(Modifier.fillMaxWidth().onSizeChanged { rowWidth = it.width.toFloat() }) {
+        // 背景提示：drawBehind 在绘制阶段读 x，不触发重组
+        Box(
+            Modifier.matchParentSize()
+                .clip(RoundedCornerShape(Radii.SUB))
+                .drawBehind {
+                    val v = x
+                    if (v == 0f || !enabled) return@drawBehind
+                    val p = (kotlin.math.abs(v) / threshold).coerceIn(0f, 1f)
+                    drawRoundRect(
+                        color = if (v < 0f) Color(0xFFFF5A5F).copy(alpha = 0.12f + 0.28f * p)
+                                else Color(0xFF35C08A).copy(alpha = 0.12f + 0.28f * p),
+                        cornerRadius = CornerRadius(Radii.SUB.dp.toPx(), Radii.SUB.dp.toPx())
                     )
-                    .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (shownX < 0f) Arrangement.End else Arrangement.Start
-            ) {
-                TodoIcon(if (shownX < 0f) TodoIcon.DELETE else TodoIcon.DONE, null,
-                    tint = Color.White, modifier = Modifier.size(22.dp))
-            }
+                }
+        ) {
+            TodoIcon(
+                TodoIcon.DELETE, null, tint = Color.White,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp).size(22.dp)
+                    .graphicsLayer {
+                        val v = x
+                        alpha = if (v < 0f) (kotlin.math.abs(v) / (threshold * 0.55f)).coerceIn(0f, 1f) else 0f
+                    }
+            )
+            TodoIcon(
+                TodoIcon.DONE, null, tint = Color.White,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 18.dp).size(22.dp)
+                    .graphicsLayer {
+                        val v = x
+                        alpha = if (v > 0f) (v / (threshold * 0.55f)).coerceIn(0f, 1f) else 0f
+                    }
+            )
         }
         Box(
             Modifier.fillMaxWidth()
-                .graphicsLayer { translationX = shownX }
+                .graphicsLayer { translationX = x }
                 .pointerInput(todo.id, enabled) {
                     if (!enabled) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // 取消上一次未完成的回弹/滑出动画，并从当前偏移继续，避免按下一瞬间跳位
+                        animJob[0]?.cancel()
+                        val baseX = x
                         var axis: String? = null
                         var lastTime = down.uptimeMillis
                         var lastX = down.position.x
                         var velocityX = 0f
-                        var finalX = 0f
+                        var finalX = baseX
                         var finalDx = 0f
-                        var crossed = false
+                        var crossed = kotlin.math.abs(baseX) >= threshold
                         while (true) {
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -446,21 +496,28 @@ fun SwipeActionBox(
                             if (axis == null && (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop)) {
                                 axis = if (kotlin.math.abs(dx) > slop &&
                                     kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.6f) "h" else "v"
-                                // 锁定横滑就立刻抑制子级点击，否则快速甩动的 up 会打开详情弹窗
-                                if (axis == "h") swipeConsumedClick = true
+                                if (axis == "h") {
+                                    swipeConsumedClick = true
+                                    swiping = true
+                                }
                             }
-                            // 抬手瞬间也按最终位置算，快速甩动不再丢最后一帧
                             if (!ch.pressed) {
                                 finalDx = dx
-                                finalX = dx.coerceIn(-threshold * 1.35f, threshold * 1.35f)
+                                finalX = (baseX + dx).coerceIn(-maxPull, maxPull)
                                 if (axis == "h") ch.consume()
                                 break
                             }
                             if (axis == "h") {
                                 ch.consume()
-                                swiping = true
-                                val clamped = dx.coerceIn(-threshold * 1.35f, threshold * 1.35f)
-                                dragOffset = clamped
+                                // 以按下时的偏移为基准叠加；拉过 1.1 倍阈值后阻尼
+                                val raw = baseX + dx
+                                val over = kotlin.math.abs(raw) - maxDamp
+                                val damped = if (over > 0f) {
+                                    val sign = if (raw < 0f) -1f else 1f
+                                    sign * (maxDamp + over * 0.35f)
+                                } else raw
+                                val clamped = damped.coerceIn(-maxPull, maxPull)
+                                x = clamped
                                 finalDx = dx
                                 finalX = clamped
                                 if (!crossed && kotlin.math.abs(clamped) >= threshold) {
@@ -468,32 +525,39 @@ fun SwipeActionBox(
                                     SafeTap.tap(hapticView)
                                 }
                             } else if (axis == "v") {
-                                break   // 已交父级竖向滚动，不再等待转水平
+                                break
                             }
                         }
                         if (axis == "h") {
-                            swiping = false
                             swipeConsumedClick = true
-                            swipeScope.launch {
-                                swipeAnim.snapTo(finalX)
-                                swipeAnim.animateTo(0f, spring(0.75f, 520f))
-                                // 略等子级 onClick 判定窗口过去再放开，避免快速滑被当成点击
-                                delay(240)
-                                swipeConsumedClick = false
-                            }
                             val isFling = kotlin.math.abs(finalDx) >= flingDistance &&
                                 kotlin.math.abs(velocityX) >= flingVelocity
                             val fireDelete = finalX <= -threshold || (isFling && finalX < 0f)
                             val fireToggle = finalX >= threshold || (isFling && finalX > 0f)
-                            if (fireDelete || fireToggle) {
-                                swipeScope.launch {
-                                    delay(40)
-                                    if (fireDelete) onDelete() else onToggle()
+                            swiping = false
+                            animJob[0] = swipeScope.launch {
+                                if (fireDelete) {
+                                    // 滑出整行宽度后再删，避免半路消失的跳变
+                                    val out = -(rowWidth.takeIf { it > 0f } ?: (threshold * 3f)) - 24.dp.toPx()
+                                    animate(x, out, animationSpec = tween(170)) { v, _ -> x = v }
+                                    onDelete()
+                                } else {
+                                    // 先平滑回弹到原位，再执行完成/恢复，避免行突然消失或变色
+                                    animate(x, 0f, animationSpec = tween(150)) { v, _ -> x = v }
+                                    if (fireToggle) onToggle()
                                 }
+                            }
+                            swipeScope.launch {
+                                delay(180)
+                                swipeConsumedClick = false
                             }
                         } else {
                             swiping = false
-                            swipeScope.launch { swipeAnim.snapTo(0f) }
+                            if (x != 0f) {
+                                animJob[0] = swipeScope.launch {
+                                    animate(x, 0f, animationSpec = tween(160)) { v, _ -> x = v }
+                                }
+                            }
                         }
                     }
                 }
@@ -508,6 +572,7 @@ fun FlatIconButton(
     modifier: Modifier = Modifier, content: @Composable () -> Unit
 ) {
     Box(modifier.size(34.dp).drawBehind {
+        // 2026-12-30 内联小钮统一正圆，不再用 8dp 圆角方框
         val cr = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
         drawRoundRect(color = Color.White.copy(alpha = 0.10f), cornerRadius = cr)
         drawRoundRect(color = Color.Black.copy(alpha = 0.05f), cornerRadius = cr,
@@ -530,7 +595,11 @@ fun TodoRow(
     /** true=两列窄卡专用：隐藏右侧三钮，避免标题被挤没（编辑/删除走详情弹窗） */
     compact: Boolean = false,
     /** 长按拖拽排序期间禁用左右滑，避免两种手势抢同一串指针事件 */
-    dragEnabled: Boolean = true
+    dragEnabled: Boolean = true,
+    /** true=分项（缩进由外层负责，隐藏右侧三钮、字号小一档） */
+    subtask: Boolean = false,
+    /** 大项的分项进度文本，如 "1/3"；空串不显示 */
+    subtaskProgress: String = ""
 ) {
     // 日期可能是脏数据，parse 前先校验，否则 "2026-1-5" 也能比；格式不对就当不逾期
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
@@ -595,7 +664,7 @@ fun TodoRow(
                 if (!compact) {
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(5.dp))
                             .background(prioColor.copy(alpha = 0.15f))
                             .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
@@ -606,7 +675,7 @@ fun TodoRow(
                 Text(
                     todo.title,
                     color = if (todo.done) InkMuted else Ink,
-                    fontSize = if (compact) 14.sp else 16.sp,
+                    fontSize = if (compact || subtask) 14.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     textDecoration = if (todo.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
@@ -615,15 +684,22 @@ fun TodoRow(
             }
             val meta = listOf(dueText, todo.time, repeatText, todo.note.takeIf { it.isNotBlank() })
                 .filter { !it.isNullOrBlank() }.joinToString(" · ")
-            if (meta.isNotBlank()) {
+            val metaLine = when {
+                subtaskProgress.isNotBlank() && meta.isNotBlank() -> "$meta  ·  ↳ $subtaskProgress"
+                subtaskProgress.isNotBlank() -> "↳ $subtaskProgress"
+                else -> meta
+            }
+            if (metaLine.isNotBlank()) {
                 Spacer(Modifier.height(5.dp))
-                Text(meta, color = if (overdue) DangerRed else InkMuted, fontSize = 12.sp,
+                Text(metaLine,
+                    color = if (overdue) DangerRed else if (subtaskProgress.isNotBlank() && meta.isBlank()) AccentIndigo else InkMuted,
+                    fontSize = 12.sp,
                     maxLines = if (compact) 1 else Int.MAX_VALUE,
                     overflow = if (compact) TextOverflow.Ellipsis else TextOverflow.Clip)
             }
         }
         // 三个操作统一方形玻璃按钮（带震动 + 按压回弹）；多选与窄卡隐藏，窄卡编辑/删除走详情弹窗
-        if (!multiSelect && !compact) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!multiSelect && !compact && !subtask) Row(verticalAlignment = Alignment.CenterVertically) {
             FlatIconButton("置顶", { cb.pin(todo) }, tint = if (todo.pinned) AccentIndigo else InkMuted) {
                 TodoIcon(TodoIcon.PIN, null, tint = if (todo.pinned) AccentIndigo else InkMuted,
                     modifier = Modifier.size(20.dp))
@@ -643,45 +719,124 @@ fun TodoRow(
     }
 }
 
-/** 圆形勾选钮（替代 Material 方形 Checkbox，与卡片视图 CardCheckBox 一致） */
+/** 方形勾选框（2026-12-30 回退：按用户要求恢复方框风格，4dp 小圆角） */
 @Composable
 fun RoundCheckBox(done: Boolean, tint: Color? = null, onClick: () -> Unit) {
     val inkMuted = InkMuted
     val accent = tint ?: AccentIndigo
     Canvas(
-        Modifier.size(22.dp).clip(CircleShape)
+        Modifier.size(22.dp).clip(RoundedCornerShape(5.dp))
             .safeClickable(onClickLabel = if (done) "取消完成" else "完成", onClick = onClick)
     ) {
         val st = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        val r = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
         if (done) {
-            drawCircle(accent, size.width / 2f)
-            drawLine(Color.White, Offset(size.width * 0.28f, size.height * 0.52f),
-                Offset(size.width * 0.44f, size.height * 0.68f), size.width * 0.1f, StrokeCap.Round)
-            drawLine(Color.White, Offset(size.width * 0.44f, size.height * 0.68f),
-                Offset(size.width * 0.74f, size.height * 0.34f), size.width * 0.1f, StrokeCap.Round)
+            drawRoundRect(accent, size = size, cornerRadius = r)
+            drawLine(Color.White, Offset(size.width * 0.24f, size.height * 0.52f),
+                Offset(size.width * 0.42f, size.height * 0.70f), size.width * 0.12f, StrokeCap.Round)
+            drawLine(Color.White, Offset(size.width * 0.42f, size.height * 0.70f),
+                Offset(size.width * 0.78f, size.height * 0.30f), size.width * 0.12f, StrokeCap.Round)
         } else {
-            drawCircle(inkMuted, size.width / 2f - 1.dp.toPx(), style = st)
+            val d = 2.dp.toPx()
+            drawRoundRect(inkMuted, topLeft = Offset(d / 2, d / 2),
+                size = androidx.compose.ui.geometry.Size(size.width - d, size.height - d),
+                cornerRadius = r, style = st)
         }
     }
 }
 
-/** 多选圆形选择框（选中=靛蓝实心勾） */
+/** 多选方形选择框（选中=靛蓝实心勾） */
 @Composable
 fun RoundSelectBox(selected: Boolean, onClick: () -> Unit) {
     val accent = AccentIndigo
     Canvas(
-        Modifier.size(22.dp).clip(CircleShape)
+        Modifier.size(22.dp).clip(RoundedCornerShape(5.dp))
             .safeClickable(onClickLabel = if (selected) "取消选择" else "选择", onClick = onClick)
     ) {
         val st = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        val r = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
         if (selected) {
-            drawCircle(accent, size.width / 2f)
-            drawLine(Color.White, Offset(size.width * 0.28f, size.height * 0.52f),
-                Offset(size.width * 0.44f, size.height * 0.68f), size.width * 0.1f, StrokeCap.Round)
-            drawLine(Color.White, Offset(size.width * 0.44f, size.height * 0.68f),
-                Offset(size.width * 0.74f, size.height * 0.34f), size.width * 0.1f, StrokeCap.Round)
+            drawRoundRect(accent, size = size, cornerRadius = r)
+            drawLine(Color.White, Offset(size.width * 0.24f, size.height * 0.52f),
+                Offset(size.width * 0.42f, size.height * 0.70f), size.width * 0.12f, StrokeCap.Round)
+            drawLine(Color.White, Offset(size.width * 0.42f, size.height * 0.70f),
+                Offset(size.width * 0.78f, size.height * 0.30f), size.width * 0.12f, StrokeCap.Round)
         } else {
-            drawCircle(accent.copy(alpha = 0.55f), size.width / 2f - 1.dp.toPx(), style = st)
+            val d = 2.dp.toPx()
+            drawRoundRect(accent.copy(alpha = 0.55f), topLeft = Offset(d / 2, d / 2),
+                size = androidx.compose.ui.geometry.Size(size.width - d, size.height - d),
+                cornerRadius = r, style = st)
+        }
+    }
+}
+
+/** 卡片视图 LazyColumn 长按拖拽排序（必须挂在 LazyColumn 自身上，坐标系才与 visibleItemsInfo 对齐） */
+@Composable
+fun Modifier.longPressTodoReorder(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    draggingId: androidx.compose.runtime.MutableState<String?>,
+    validIds: List<String>,
+    onMove: (String, String) -> Unit,
+    onCommit: () -> Unit
+): Modifier {
+    val density = LocalDensity.current
+    val haptic = LocalView.current
+    val liveValid by rememberUpdatedState(validIds)
+    val liveMove by rememberUpdatedState(onMove)
+    val liveCommit by rememberUpdatedState(onCommit)
+    return this.pointerInput(Unit) {
+        val slopPx = with(density) { 12.dp.toPx() }
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val pointerId = down.id
+            val startX = down.position.x
+            val startY = down.position.y
+            val pressStart = down.uptimeMillis
+            var dragging = false
+            while (true) {
+                val remaining = if (!dragging)
+                    300L - (android.os.SystemClock.uptimeMillis() - pressStart)
+                else Long.MAX_VALUE
+                val ev = withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
+                    awaitPointerEvent(PointerEventPass.Initial)
+                }
+                if (ev == null) {
+                    if (!dragging) {
+                        val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                            startY >= it.offset && startY <= it.offset + it.size
+                        }
+                        val key = hit?.key as? String
+                        if (key != null && liveValid.contains(key)) {
+                            dragging = true
+                            draggingId.value = key
+                            SafeTap.tap(haptic)
+                        } else break
+                    }
+                    continue
+                }
+                val ch = ev.changes.firstOrNull { it.id == pointerId } ?: break
+                if (!ch.pressed) break
+                if (!dragging) {
+                    if (kotlin.math.abs(ch.position.x - startX) > slopPx ||
+                        kotlin.math.abs(ch.position.y - startY) > slopPx) break
+                    continue
+                }
+                ch.consume()
+                val target = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                    ch.position.y >= it.offset && ch.position.y <= it.offset + it.size
+                }
+                val targetKey = target?.key as? String
+                val moving = draggingId.value
+                if (targetKey != null && moving != null && targetKey != moving &&
+                    liveValid.contains(targetKey)) {
+                    liveMove(moving, targetKey)
+                    SafeTap.tap(haptic)
+                }
+            }
+            if (dragging) {
+                draggingId.value = null
+                liveCommit()
+            }
         }
     }
 }

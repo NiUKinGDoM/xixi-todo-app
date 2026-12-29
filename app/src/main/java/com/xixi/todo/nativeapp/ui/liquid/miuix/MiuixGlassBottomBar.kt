@@ -187,9 +187,11 @@ fun MiuixGlassBottomBar(
             .toInt().coerceIn(0, lastIndex)
     }
 
+    val dragSlopPx = with(density) { 4.dp.toPx() }
     val dampedDrag = remember(scope, keys, density, backdrop) {
         // 拖动经过的格子：每跨过一格给一次轻触觉反馈（尊重「震动反馈」开关）
         var lastHapticIndex = idx
+        var movedPx = 0f
         DampedDragAnimation(
             animationScope = scope,
             initialValue = idx.toFloat(),
@@ -204,6 +206,7 @@ fun MiuixGlassBottomBar(
                 updateValue(start.toFloat())
                 focusIndex = start
                 lastHapticIndex = start
+                movedPx = 0f
                 SafeTap.tap(hapticView)
             },
             onDragStopped = {
@@ -212,11 +215,15 @@ fun MiuixGlassBottomBar(
                 if (liveCurrentIndex.value != targetIndex) {
                     currentIndex = targetIndex
                     onSelectUpdated(liveKeys.value[targetIndex])
+                } else if (movedPx < dragSlopPx) {
+                    // 轻点当前已选中的格子：也回调上层（用于双击回顶 / 卡片视图双击回默认栏）
+                    onSelectUpdated(liveKeys.value[targetIndex])
                 }
                 updateValue(targetIndex.toFloat())
                 scope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
             },
             onDrag = { _, dragAmount ->
+                movedPx += kotlin.math.abs(dragAmount.x)
                 val w = liveTabWidthPx.value
                 if (w > 0f && dragAmount.x != 0f) {
                     val next = (targetValue + dragAmount.x / w)
@@ -538,49 +545,28 @@ fun UndoGlassBanner(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 11.dp),
+                    .padding(start = 16.dp, end = 10.dp, top = 7.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier.size(34.dp).clip(CircleShape)
-                        .then(
-                            if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
-                                backdrop = backdrop, shape = { CircleShape },
-                                effects = {
-                                    vibrancy(1.8f)
-                                    blur(2.dp.toPx(), 2.dp.toPx())
-                                    lens(refractionHeight = 10.dp.toPx(), refractionAmount = 10.dp.toPx(),
-                                        depthEffect = true, chromaticAberration = 0.2f)
-                                },
-                                onDrawSurface = {
-                                    drawRect(accent.copy(alpha = if (dark) 0.20f else 0.14f))
-                                },
-                                onDrawFront = {
-                                    drawEdgeStroke(shape = CircleShape, stroke = pillSpecular, alpha = 0.8f)
-                                }
-                            ) else Modifier.background(accent.copy(alpha = 0.18f), CircleShape)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(Modifier.size(20.dp)) {
-                        val u = size.minDimension / 24f
-                        val st = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        val arrow = Path().apply {
-                            moveTo(9f * u, 14f * u); lineTo(4f * u, 9f * u); lineTo(9f * u, 4f * u)
-                        }
-                        drawPath(arrow, accent, style = st)
-                        val tail = Path().apply {
-                            moveTo(4f * u, 9f * u); lineTo(14.5f * u, 9f * u)
-                            arcTo(
-                                rect = androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 20f * u, 20f * u),
-                                startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false
-                            )
-                            lineTo(11f * u, 20f * u)
-                        }
-                        drawPath(tail, accent, style = st)
+                // 只放无底的回退图标，不做圆形玻璃底 —— 避免看起来像第二个按钮
+                Canvas(Modifier.size(20.dp)) {
+                    val u = size.minDimension / 24f
+                    val st = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val arrow = Path().apply {
+                        moveTo(9f * u, 14f * u); lineTo(4f * u, 9f * u); lineTo(9f * u, 4f * u)
                     }
+                    drawPath(arrow, accent, style = st)
+                    val tail = Path().apply {
+                        moveTo(4f * u, 9f * u); lineTo(14.5f * u, 9f * u)
+                        arcTo(
+                            rect = androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 20f * u, 20f * u),
+                            startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false
+                        )
+                        lineTo(11f * u, 20f * u)
+                    }
+                    drawPath(tail, accent, style = st)
                 }
-                Spacer(Modifier.width(11.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
