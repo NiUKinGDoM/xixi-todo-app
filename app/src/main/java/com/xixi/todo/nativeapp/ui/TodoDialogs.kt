@@ -171,7 +171,7 @@ fun AddDialog(
 
             if (parents.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                FieldLabel("＋ 添加分项（可选，选中后只填内容）")
+                FieldLabel("添加分项（可选，选中后只填内容）")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -252,7 +252,7 @@ fun AddDialog(
                 if (!isSub) {
                     // ★上面输完总任务后点「＋ 添加分项」：先建总任务，再直接给这个总任务加子任务
                     Box(Modifier.weight(1.24f)) {
-                        GlassButton("＋ 添加分项", onClick = {
+                        GlassButton("添加分项", onClick = {
                             if (text.isBlank()) { AppToast.show("内容不能为空"); return@GlassButton }
                             val q = com.xixi.todo.nativeapp.data.QuickInput.parse(
                                 text, categories = categories.map { it.name }
@@ -1461,7 +1461,7 @@ fun TodoDetailDialog(
                                 .background(AccentIndigo.copy(alpha = 0.12f))
                                 .safeClickable(onClickLabel = "添加分项", onClick = onAddSubtask)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) { Text("＋ 添加分项", color = AccentIndigo, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        ) { Text("添加分项", color = AccentIndigo, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                     }
                 }
                 if (subtasks.isNotEmpty()) {

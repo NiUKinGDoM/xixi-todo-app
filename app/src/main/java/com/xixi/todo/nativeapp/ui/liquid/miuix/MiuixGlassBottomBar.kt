@@ -166,11 +166,15 @@ fun MiuixGlassBottomBar(
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var totalWidthPx by remember { mutableFloatStateOf(0f) }
     val offsetAnimation = remember { Animatable(0f) }
+    // 拖动期把即时位移写进普通 State（非 suspend、零协程），松手再交给弹簧回弹；
+    // 面板橡皮筋偏移 = 回弹动画值 + 拖动即时值，手感和原版完全一致
+    var panelDragPx by remember { mutableFloatStateOf(0f) }
+    var offsetJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val rubberBandPx = with(density) { 4.dp.toPx() }
     val panelOffset by remember(rubberBandPx) {
         androidx.compose.runtime.derivedStateOf {
             if (totalWidthPx == 0f) 0f else {
-                val fraction = (offsetAnimation.value / totalWidthPx).fastCoerceIn(-1f, 1f)
+                val fraction = ((offsetAnimation.value + panelDragPx) / totalWidthPx).fastCoerceIn(-1f, 1f)
                 rubberBandPx * fraction.sign * EaseOut.transform(abs(fraction))
             }
         }
@@ -212,6 +216,8 @@ fun MiuixGlassBottomBar(
             pressedScale = 78f / 56f,
             canDrag = { position -> position.x in 0f..liveTotalWidthPx.value },
             onDragStarted = { position ->
+                // 取消上一次未结束的回弹，保留其当前值作为本次拖动基准，避免跳位
+                offsetJob?.cancel()
                 val start = indexAt(position.x)
                 updateValue(start.toFloat())
                 focusIndex = start
@@ -230,7 +236,12 @@ fun MiuixGlassBottomBar(
                     onSelectUpdated(liveKeys.value[targetIndex])
                 }
                 updateValue(targetIndex.toFloat())
-                scope.launch { offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f)) }
+                val drag = panelDragPx
+                panelDragPx = 0f
+                offsetJob = scope.launch {
+                    offsetAnimation.snapTo(offsetAnimation.value + drag)
+                    offsetAnimation.animateTo(0f, spring(1f, 300f, 0.5f))
+                }
             },
             onDrag = { _, dragAmount ->
                 movedPx += kotlin.math.abs(dragAmount.x)
@@ -246,7 +257,8 @@ fun MiuixGlassBottomBar(
                         lastHapticIndex = fi
                         SafeTap.tap(hapticView)
                     }
-                    scope.launch { offsetAnimation.snapTo(offsetAnimation.value + dragAmount.x) }
+                    // 直接累加即时位移，不再每帧 launch 协程
+                    panelDragPx += dragAmount.x
                 }
             }
         )

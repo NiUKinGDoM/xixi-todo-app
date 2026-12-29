@@ -480,7 +480,7 @@ private fun CategoryCard(
                 .padding(vertical = 7.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text("＋ 添加待办", color = style.color, fontSize = Type.CAPTION, fontWeight = FontWeight.Medium)
+            Text("添加待办", color = style.color, fontSize = Type.CAPTION, fontWeight = FontWeight.Medium)
         }
     }
 }

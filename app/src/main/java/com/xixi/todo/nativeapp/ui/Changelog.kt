@@ -11,6 +11,12 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.4", "2026-12-30",
+            optimized = listOf(
+                "底栏拖动橡皮筋位移改为绘制期 State 直写，消除每帧协程调度，滑动更稳",
+                "左滑手势取消旧点击抑制计时器，连续快滑不再误开详情"),
+            fixed = listOf(
+                "添加分项等纯文字按钮去掉「＋」号，与整体文字风格统一")),
         VersionNote("v1.0.6.3", "2026-12-30",
             added = listOf(
                 "添加按钮改为与底栏并排同一排、同高齐平：底栏缩窄让位，圆钮保持独立液态玻璃体",

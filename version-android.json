@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.6.3",
-  "version": "1.0.6.3",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.3/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.3/xixi-todo-android.apk",
-  "notes": "【新增】\n- 添加按钮改为与底栏并排同一排、同高齐平：底栏缩窄让位，圆钮保持独立液态玻璃体\n- 设置 → 外观新增「自动变化位置」「锁定在左侧」两个开关：按拇指触摸习惯自动换到顺手一侧，也可手动锁定左右\n【修复】\n- 底栏让位后图标镜像折射层宽度未同步、遮住右端一格：镜像层已对齐缩窄后的底栏宽度，普通/卡片视图全部恢复\n- 打开弹窗时添加按钮不再隐藏\n【优化】\n- 换边弹簧动画走绘制期插值（零重组）+ 轻震反馈，原底栏长按 1.39 倍透镜、折射高光与拖动切页不受影响\n- 撤销条随添加按钮左右镜像并浮在底栏上方",
-  "published": "2026-12-30T02:55:00",
-  "versionCode": 69,
+  "tag": "v1.0.6.4",
+  "version": "1.0.6.4",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.4/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.4/xixi-todo-android.apk",
+  "notes": "【优化】\n- 底栏拖动橡皮筋位移改为绘制期 State 直写，消除每帧协程调度，滑动更稳\n- 左滑手势取消旧点击抑制计时器，连续快滑不再误开详情\n【修复】\n- 添加分项等纯文字按钮去掉「＋」号，与整体文字风格统一",
+  "published": "2026-12-30T03:08:00",
+  "versionCode": 70,
   "date": "2026-12-30"
 }

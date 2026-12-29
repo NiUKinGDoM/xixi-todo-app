@@ -422,6 +422,7 @@ fun SwipeActionBox(
     var swipeConsumedClick by remember(todo.id) { mutableStateOf(false) }
     val swipeScope = rememberCoroutineScope()
     val animJob = remember(todo.id) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val clickResetJob = remember(todo.id) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     val density = LocalDensity.current
     val hapticView = LocalView.current
     val threshold = with(density) { 84.dp.toPx() }
@@ -531,6 +532,8 @@ fun SwipeActionBox(
                             }
                         }
                         if (axis == "h") {
+                            // 连续快滑时先取消上一次的点击抑制重置，避免半路放行误开详情
+                            clickResetJob[0]?.cancel()
                             swipeConsumedClick = true
                             val isFling = kotlin.math.abs(finalDx) >= flingDistance &&
                                 kotlin.math.abs(velocityX) >= flingVelocity
@@ -549,7 +552,7 @@ fun SwipeActionBox(
                                     if (fireToggle) onToggle()
                                 }
                             }
-                            swipeScope.launch {
+                            clickResetJob[0] = swipeScope.launch {
                                 delay(180)
                                 swipeConsumedClick = false
                             }
