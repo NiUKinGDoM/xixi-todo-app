@@ -209,13 +209,16 @@ check("FlSpeak 双层阴影 + 1.39 倍鼓起 + 镜像采样",
 _app = read(UI / "TodoApp.kt")
 _screens = read(UI / "TodoScreens.kt")
 _card = read(UI / "CardView.kt")
-check("撤销浮层与底栏同源 Miuix 液态玻璃（vibrancy + blur + lens + innerShadow）",
-      "fun UndoGlassBanner(" in _mb and "vibrancy(if (dark) 1.925f else 2.1f)" in _mb
-      and "refractionHeight = 28.dp.toPx()" in _mb
+check("撤销浮层与底栏同源 Miuix 液态玻璃（真胶囊 + vibrancy + blur + lens + innerShadow）",
+      "fun UndoGlassBanner(" in _mb and "RoundedCornerShape(26.dp)" in _mb
+      and "vibrancy(if (dark) 2.0f else 2.15f)" in _mb
+      and "refractionHeight = 22.dp.toPx()" in _mb
       and "drawEdgeStroke(shape = shape, stroke = pillSpecular, alpha = 1f)" in _mb
-      and ".innerShadow(shape = shape)" in _mb)
-check("撤销浮层抬到添加按钮上方（bottom 152dp，不与 + 碰撞）",
-      "UndoGlassBanner(" in _app and "padding(bottom = 152.dp" in _app
+      and ".innerShadow(shape = shape)" in _mb
+      and "drawRoundRect(color = accent.copy(alpha = 0.90f)" in _mb
+      and "Modifier.height(38.dp).clip(CircleShape)" in _mb)
+check("撤销浮层位于添加按钮左侧并留足间距（不与 + 碰撞）",
+      "UndoGlassBanner(" in _app and "padding(end = 108.dp, bottom = 90.dp)" in _app
       and "UndoSnackbar" not in _app)
 check("普通视图与卡片视图共用 SwipeActionBox 判定",
       "fun SwipeActionBox(" in _screens

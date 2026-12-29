@@ -484,7 +484,7 @@ fun SwipeActionBox(
                         var finalDx = 0f
                         var crossed = kotlin.math.abs(baseX) >= threshold
                         while (true) {
-                            val ev = awaitPointerEvent()
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             val dx = ch.position.x - down.position.x
                             val dy = ch.position.y - down.position.y
@@ -635,6 +635,9 @@ fun TodoRow(
         onDelete = { cb.delete(todo) },
         onToggle = { cb.toggle(todo) }
     ) { swiping, swipeConsumedClick ->
+        // ★滑动抑制标志必须在点击回调执行时读最新值：组合期读旧闭包会让同帧抬起误开详情
+        val liveSwiping = androidx.compose.runtime.rememberUpdatedState(swiping)
+        val liveSwipeConsumedClick = androidx.compose.runtime.rememberUpdatedState(swipeConsumedClick)
         Row(
             Modifier.fillMaxWidth()
                 .then(if (flat || (multiSelect && selected)) Modifier.flatCard(
@@ -659,12 +662,12 @@ fun TodoRow(
             Modifier.weight(1f).safeClickable(
                 onClickLabel = "查看详情",
                 onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
-                          else ({ if (!swipeConsumedClick && !swiping) cb.detail(todo) })
+                          else ({ if (!liveSwipeConsumedClick.value && !liveSwiping.value) cb.detail(todo) })
             )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // 优先级彩色标签（高红/中橙/低绿，对齐桌面）；窄卡隐藏，给标题留空间
-                if (!compact) {
+                // 优先级彩色标签（高红/中橙/低绿，对齐桌面）；窄卡与分项隐藏（分项优先级跟随大项）
+                if (!compact && !subtask) {
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(5.dp))
@@ -692,7 +695,8 @@ fun TodoRow(
                 subtaskProgress.isNotBlank() -> "↳ $subtaskProgress"
                 else -> meta
             }
-            if (metaLine.isNotBlank()) {
+            // ★分项只显示任务标题：时间/重复/备注继承自大项，不在分项行重复显示
+            if (metaLine.isNotBlank() && !subtask) {
                 Spacer(Modifier.height(5.dp))
                 Text(metaLine,
                     color = if (overdue) DangerRed else if (subtaskProgress.isNotBlank() && meta.isBlank()) AccentIndigo else InkMuted,

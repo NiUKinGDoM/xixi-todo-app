@@ -296,6 +296,8 @@ private fun CardTaskLine(
         onDelete = { cb.delete(todo) },
         onToggle = { cb.toggle(todo) }
     ) { swiping, swipeConsumedClick ->
+        val liveSwiping = androidx.compose.runtime.rememberUpdatedState(swiping)
+        val liveSwipeConsumedClick = androidx.compose.runtime.rememberUpdatedState(swipeConsumedClick)
         Row(
             Modifier.fillMaxWidth()
                 .then(if (multiSelect && selected) Modifier.flatCard(veil = 0.75f, dark = LocalIsDark.current)
@@ -322,7 +324,7 @@ private fun CardTaskLine(
                 modifier = Modifier.safeClickable(
                     onClickLabel = "查看详情",
                     onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
-                              else ({ if (!swipeConsumedClick && !swiping) cb.detail(todo) })
+                              else ({ if (!liveSwipeConsumedClick.value && !liveSwiping.value) cb.detail(todo) })
                 )
             )
             val hasDate = dateTag != DateTag.NONE && isValidDate(todo.due)

@@ -156,7 +156,7 @@ fun AddDialog(
 
             if (parents.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
-                FieldLabel("归属大项")
+                FieldLabel("添加分项（可选）")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)

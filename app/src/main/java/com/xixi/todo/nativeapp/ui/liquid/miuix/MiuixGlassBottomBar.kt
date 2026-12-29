@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -473,6 +474,13 @@ private fun Modifier.safeClickableAdd(onClick: () -> Unit): Modifier = this.clic
  *   · 左侧撤销圆章 + 主/副文案 + 右侧「撤销」胶囊按钮 + 底部倒计时进度线
  *   · 进出场淡入上滑，不弹确认框、不阻断操作
  */
+/**
+ * 删除撤销浮层（2026-12-30 重做：与底栏同源的真胶囊液态玻璃）。
+ *  · 全圆角 26dp / 高 52dp / 自适应宽度，贴合 iOS 26 Liquid Glass 语汇
+ *  · vibrancy 2.0–2.15 + blur 6dp + lens 22dp + 双层投影 + EdgeStroke + InnerShadow，
+ *    表面带足够玻璃膜不透明度，浅色背景下也能明显看出是浮起的玻璃，不会糊进页面
+ *  · 单行简洁布局：回退箭头 + 删除文案 + 倒计时 + 同源玻璃「撤销」按钮 + 底部倒计时进度线
+ */
 @Composable
 fun UndoGlassBanner(
     visible: Boolean,
@@ -485,15 +493,14 @@ fun UndoGlassBanner(
 ) {
     val backdrop = LocalMiuixContentBackdrop.current
     val hapticView = androidx.compose.ui.platform.LocalView.current
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
     val accent = AccentIndigo
     val secondary = InkSecondary
-    // 更通透的玻璃薄白膜：表面填充压低，让真实折射/增艳透出来，而不是深色胶片
-    val containerColor = if (dark) Color(0xFF302B2D).copy(alpha = 0.18f)
-                         else Color(0xFFF4F4F4).copy(alpha = 0.22f)
+    val containerColor = if (dark) Color(0xFF2E2A34).copy(alpha = 0.52f)
+                         else Color(0xFFF2F5FF).copy(alpha = 0.72f)
     val sheen = Brush.verticalGradient(
         listOf(
-            if (dark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.30f),
+            Color.White.copy(alpha = if (dark) 0.16f else 0.42f),
             Color.Transparent
         )
     )
@@ -503,36 +510,37 @@ fun UndoGlassBanner(
     )
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(220)) + slideInVertically(tween(280)) { it / 2 },
-        exit = fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 2 },
+        enter = fadeIn(tween(200)) + slideInVertically(tween(260)) { it / 3 },
+        exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { it / 3 },
         modifier = modifier.zIndex(3f)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp)
+                // 紧凑胶囊：与添加钮同高水平对齐，宽度自适应但不喧宾夺主
+                .widthIn(min = 232.dp, max = 272.dp)
+                .height(52.dp)
                 .dropShadow(shape, Shadow(
-                    radius = 24.dp, offset = DpOffset(0.dp, 8.dp),
-                    color = Color.Black.copy(alpha = if (dark) 0.24f else 0.08f)))
+                    radius = 28.dp, offset = DpOffset(0.dp, 10.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.32f else 0.14f)))
                 .dropShadow(shape, Shadow(
-                    radius = 3.dp, offset = DpOffset(0.dp, 1.dp),
-                    color = Color.Black.copy(alpha = if (dark) 0.12f else 0.04f)))
+                    radius = 4.dp, offset = DpOffset(0.dp, 2.dp),
+                    color = Color.Black.copy(alpha = if (dark) 0.16f else 0.07f)))
                 .then(
                     if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
                         backdrop = backdrop, shape = { shape },
                         effects = {
-                            vibrancy(if (dark) 1.925f else 2.1f)
-                            blur(4.dp.toPx(), 4.dp.toPx())
+                            vibrancy(if (dark) 2.0f else 2.15f)
+                            blur(6.dp.toPx(), 6.dp.toPx())
                             lens(
-                                refractionHeight = 28.dp.toPx(),
-                                refractionAmount = 28.dp.toPx(),
+                                refractionHeight = 22.dp.toPx(),
+                                refractionAmount = 22.dp.toPx(),
                                 depthEffect = true,
-                                chromaticAberration = 0.35f
+                                chromaticAberration = 0.45f
                             )
                         },
                         onDrawSurface = {
                             drawRect(containerColor)
-                            drawRect(sheen, alpha = 0.55f)
+                            drawRect(sheen, alpha = 0.65f)
                         },
                         onDrawFront = {
                             drawEdgeStroke(shape = shape, stroke = pillSpecular, alpha = 1f)
@@ -540,38 +548,50 @@ fun UndoGlassBanner(
                     ) else Modifier.background(containerColor, shape)
                 )
                 .innerShadow(shape = shape) {
-                    InnerShadow(radius = 8.dp, color = Color.Black.copy(alpha = 0.18f), alpha = 0.8f)
+                    InnerShadow(radius = 10.dp, color = Color.Black.copy(alpha = 0.20f), alpha = 0.9f)
                 }
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, end = 10.dp, top = 7.dp, bottom = 11.dp),
+                    .padding(start = 14.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 只放无底的回退图标，不做圆形玻璃底 —— 避免看起来像第二个按钮
-                Canvas(Modifier.size(20.dp)) {
-                    val u = size.minDimension / 24f
-                    val st = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val arrow = Path().apply {
-                        moveTo(9f * u, 14f * u); lineTo(4f * u, 9f * u); lineTo(9f * u, 4f * u)
-                    }
-                    drawPath(arrow, accent, style = st)
-                    val tail = Path().apply {
-                        moveTo(4f * u, 9f * u); lineTo(14.5f * u, 9f * u)
-                        arcTo(
-                            rect = androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 20f * u, 20f * u),
-                            startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false
-                        )
-                        lineTo(11f * u, 20f * u)
-                    }
-                    drawPath(tail, accent, style = st)
-                }
-                Spacer(Modifier.width(10.dp))
+                // ★进度条只放在左侧文案下方，绝不延伸到右侧「撤销」按钮下面
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(1.dp))
-                    Text("${seconds} 秒内可撤销", color = InkSecondary, fontSize = 11.sp, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Canvas(Modifier.size(18.dp)) {
+                            val u = size.minDimension / 24f
+                            val st = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            val arrow = Path().apply {
+                                moveTo(9f * u, 14f * u); lineTo(4f * u, 9f * u); lineTo(9f * u, 4f * u)
+                            }
+                            drawPath(arrow, accent, style = st)
+                            val tail = Path().apply {
+                                moveTo(4f * u, 9f * u); lineTo(14.5f * u, 9f * u)
+                                arcTo(
+                                    rect = androidx.compose.ui.geometry.Rect(9f * u, 9f * u, 20f * u, 20f * u),
+                                    startAngleDegrees = -90f, sweepAngleDegrees = 180f, forceMoveTo = false
+                                )
+                                lineTo(11f * u, 20f * u)
+                            }
+                            drawPath(tail, accent, style = st)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(text, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(4.dp))
+                        Text("${seconds}s", color = secondary, fontSize = 10.sp, maxLines = 1)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Canvas(Modifier.fillMaxWidth().height(2.5.dp)) {
+                        val r = CornerRadius(size.height / 2f, size.height / 2f)
+                        drawRoundRect(color = secondary.copy(alpha = 0.22f), size = size, cornerRadius = r)
+                        if (progress > 0.01f) {
+                            drawRoundRect(color = accent.copy(alpha = 0.90f),
+                                size = Size(size.width * progress, size.height), cornerRadius = r)
+                        }
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(
@@ -580,22 +600,22 @@ fun UndoGlassBanner(
                             if (backdrop != null && isRuntimeShaderSupported()) Modifier.drawBackdrop(
                                 backdrop = backdrop, shape = { CircleShape },
                                 effects = {
-                                    vibrancy(1.9f)
-                                    blur(2.dp.toPx(), 2.dp.toPx())
+                                    vibrancy(1.95f)
+                                    blur(3.dp.toPx(), 3.dp.toPx())
                                     lens(refractionHeight = 14.dp.toPx(), refractionAmount = 14.dp.toPx(),
-                                        depthEffect = true, chromaticAberration = 0.25f)
+                                        depthEffect = true, chromaticAberration = 0.3f)
                                 },
                                 onDrawSurface = {
-                                    drawRect(if (dark) Color.White.copy(alpha = 0.16f)
-                                             else Color.White.copy(alpha = 0.40f))
-                                    drawRect(sheen, alpha = 0.45f)
+                                    drawRect(if (dark) Color.White.copy(alpha = 0.22f)
+                                             else accent.copy(alpha = 0.16f))
+                                    drawRect(sheen, alpha = 0.5f)
                                 },
                                 onDrawFront = {
-                                    drawEdgeStroke(shape = CircleShape, stroke = pillSpecular, alpha = 0.95f)
+                                    drawEdgeStroke(shape = CircleShape, stroke = pillSpecular, alpha = 1f)
                                 }
                             ) else Modifier.background(
-                                if (dark) Color(0xFF6366F1).copy(alpha = 0.34f)
-                                else AccentIndigo.copy(alpha = 0.20f), CircleShape)
+                                if (dark) Color.White.copy(alpha = 0.18f)
+                                else accent.copy(alpha = 0.14f), CircleShape)
                         )
                         .safeClickableUndo {
                             SafeTap.tap(hapticView)
@@ -604,19 +624,8 @@ fun UndoGlassBanner(
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("撤销", color = Ink,
+                    Text("撤销", color = if (dark) Color.White else accent,
                         fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-            }
-            Canvas(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 5.dp).height(2.5.dp)
-            ) {
-                val r = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(color = secondary.copy(alpha = 0.18f), size = size, cornerRadius = r)
-                if (progress > 0.01f) {
-                    drawRoundRect(color = accent.copy(alpha = 0.85f),
-                        size = Size(size.width * progress, size.height), cornerRadius = r)
                 }
             }
         }

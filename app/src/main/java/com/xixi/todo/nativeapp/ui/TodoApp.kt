@@ -946,9 +946,10 @@ fun TodoApp(
                     seconds = undoSeconds,
                     dark = isDark,
                     onUndo = { undoDelete() },
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    // ★放到悬浮添加钮左侧同一水平带（添加钮 52dp、右边距 21dp），紧凑条不挡底栏
+                    modifier = Modifier.align(Alignment.BottomEnd)
                         .navigationBarsPadding()
-                        .padding(bottom = 152.dp, start = 30.dp, end = 30.dp)
+                        .padding(end = 108.dp, bottom = 90.dp)
                 )
             }
         }
