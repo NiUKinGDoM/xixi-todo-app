@@ -11,6 +11,14 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.8", "2026-12-30",
+            added = listOf(
+                "设置页「提前提醒」「晨报时间」改成与全站一致的玻璃选项弹窗，替换原生 AlertDialog"),
+            fixed = listOf(
+                "修复嵌套选项弹窗错位超出屏幕、关闭自动换边时添加钮跳回右侧的问题",
+                "设置页图标颜色统一为靛蓝，状态色只保留在徽章上；5 处原生 Toast 改为应用内提示"),
+            optimized = listOf(
+                "设置页选项弹窗与「重复」选择器同源，玻璃视觉与返回键层级一致")),
         VersionNote("v1.0.6.7", "2026-12-30",
             added = listOf(
                 "大项完成播放更夸张的喝彩礼花：底部中央 + 左右两侧三处齐发、120 片彩色纸片与圆点"),

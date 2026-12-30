@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.6.7",
-  "version": "1.0.6.7",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.7/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.7/xixi-todo-android.apk",
-  "notes": "【新增】\n- 大项完成播放更夸张的喝彩礼花：底部中央 + 左右两侧三处齐发、120 片彩色纸片与圆点\n【修复】\n- 大项完成此前漏触发礼花，导致完成后直接生硬消失；现在补上夸张喝彩\n【优化】\n- 分项/普通任务仍用 48 片轻量礼花，两档强度区分，均尊重系统减少动效设置",
-  "published": "2026-12-30T13:00:00",
-  "versionCode": 73,
+  "tag": "v1.0.6.8",
+  "version": "1.0.6.8",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.8/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.8/xixi-todo-android.apk",
+  "notes": "【新增】\n- 设置页「提前提醒」「晨报时间」改成与全站一致的玻璃选项弹窗，替换原生 AlertDialog\n【修复】\n- 修复嵌套选项弹窗错位超出屏幕、关闭自动换边时添加钮跳回右侧的问题\n- 设置页图标颜色统一为靛蓝，状态色只保留在徽章上；5 处原生 Toast 改为应用内提示\n【优化】\n- 设置页选项弹窗与「重复」选择器同源，玻璃视觉与返回键层级一致",
+  "published": "2026-12-30T13:45:00",
+  "versionCode": 74,
   "date": "2026-12-30"
 }

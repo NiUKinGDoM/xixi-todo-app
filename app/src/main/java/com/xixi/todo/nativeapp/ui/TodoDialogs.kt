@@ -559,7 +559,7 @@ private fun SettingAction(
     subtitle: String = "",
     icon: TodoIcon? = null,
     badge: String = "",
-    badgeTint: Color = InkMuted,
+    badgeTint: Color = AccentIndigo,
     onClick: () -> Unit
 ) {
     Row(
@@ -569,10 +569,12 @@ private fun SettingAction(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
+            // ★与 SettingSwitch / SettingSection 图标完全统一：靛蓝图标 + 淡靛蓝底框；
+            //   badgeTint 只管右侧状态徽章（绿=已开启、红=待处理），不再把图标染成杂色
             Box(
                 Modifier.size(26.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.INPUT.dp))
-                    .background(badgeTint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center
-            ) { TodoIcon(icon, null, tint = badgeTint, modifier = Modifier.size(15.dp)) }
+                    .background(AccentIndigo.copy(alpha = 0.10f)), contentAlignment = Alignment.Center
+            ) { TodoIcon(icon, null, tint = AccentIndigo, modifier = Modifier.size(15.dp)) }
             Spacer(Modifier.width(9.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -591,6 +593,46 @@ private fun SettingAction(
             Spacer(Modifier.width(6.dp))
         }
         Text("›", color = InkMuted, fontSize = Type.H3)
+    }
+}
+
+/** 设置页统一玻璃选项弹窗（替代 Material AlertDialog，与「重复」选择器同源） */
+@Composable
+private fun GlassOptionPicker(
+    title: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    GlassOverlay(onDismiss = onDismiss, maxWidthFraction = 0.9f) {
+        Column {
+            DialogTitle(title)
+            Spacer(Modifier.height(10.dp))
+            options.forEachIndexed { i, label ->
+                val on = i == selectedIndex
+                Row(
+                    Modifier.fillMaxWidth()
+                        .glassStatic(corner = Radii.INPUT, flat = true, veil = if (on) 0.3f else 0.12f)
+                        .safeClickable {
+                            onSelect(i)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, fontSize = 14.sp,
+                        color = if (on) AccentIndigo else Ink,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f))
+                    if (on) {
+                        TodoIcon(TodoIcon.CHECK, "已选", tint = AccentIndigo,
+                            modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (i != options.lastIndex) Spacer(Modifier.height(6.dp))
+            }
+        }
     }
 }
 
@@ -656,6 +698,13 @@ fun SettingsDialog(
     }
     // ★云同步折叠：默认收起，弹窗一下矮一大截
     var syncExpanded by remember { mutableStateOf(false) }
+    // 提醒选项状态放在顶层：选项弹窗必须挂在 dialogScope 之外，
+    // 否则 Popup 锚点落在设置页滚动 Column 内，会整体下移并超出屏幕
+    var leadMinutes by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_REMIND_LEAD, 0)) }
+    var morningOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_MORNING_REPORT, true)) }
+    var morningTime by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_MORNING_TIME, "08:00")) }
+    var showLeadPicker by remember { mutableStateOf(false) }
+    var showMorningPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     dialogScope(onDismiss) {
@@ -937,6 +986,7 @@ fun SettingsDialog(
                     if (!addAutoSide) {
                         addLockLeft = currentLeft
                         Prefs.setBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, currentLeft)
+                        onAddLockLeft(currentLeft)   // 同步主界面锁侧状态，避免添加钮跳回右侧
                     }
                     onAddAutoSide(addAutoSide)
                     AppToast.show(if (addAutoSide) "添加钮已跟随握持习惯" else "已锁定在当前一侧")
@@ -985,11 +1035,6 @@ fun SettingsDialog(
             }
 
             SettingSection("提醒", TodoIcon.OVERDUE) {
-                var leadMinutes by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_REMIND_LEAD, 0)) }
-                var morningOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_MORNING_REPORT, true)) }
-                var morningTime by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_MORNING_TIME, "08:00")) }
-                var showLeadPicker by remember { mutableStateOf(false) }
-                var showMorningPicker by remember { mutableStateOf(false) }
                 SettingAction(
                     "通知权限",
                     if (notifState.first) notifState.second else "到点弹横幅通知，避免漏提醒",
@@ -1046,61 +1091,6 @@ fun SettingsDialog(
                         AppToast.show("5 秒后弹测试通知")
                     } catch (t: Throwable) { AppToast.show("测试提醒失败") }
                 }
-                if (showLeadPicker) {
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { showLeadPicker = false },
-                        title = { Text("提前提醒", color = Ink, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column {
-                                listOf(0, 5, 15, 30, 60).forEach { m ->
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            leadMinutes = m
-                                            Prefs.setInt(ctx, Prefs.KEY_REMIND_LEAD, m)
-                                            onReminderChanged()
-                                            showLeadPicker = false
-                                        }
-                                    ) {
-                                        Text(if (m == 0) "到点提醒" else "提前 $m 分钟",
-                                            color = if (m == leadMinutes) AccentIndigo else Ink)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = { showLeadPicker = false }) {
-                                Text("关闭", color = InkMuted)
-                            }
-                        }
-                    )
-                }
-                if (showMorningPicker) {
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { showMorningPicker = false },
-                        title = { Text("每日晨报时间", color = Ink, fontWeight = FontWeight.Bold) },
-                        text = {
-                            Column {
-                                listOf("07:00", "07:30", "08:00", "08:30", "09:00").forEach { tm ->
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            morningTime = tm
-                                            Prefs.setString(ctx, Prefs.KEY_MORNING_TIME, tm)
-                                            onReminderChanged()
-                                            showMorningPicker = false
-                                        }
-                                    ) {
-                                        Text(tm, color = if (tm == morningTime) AccentIndigo else Ink)
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            androidx.compose.material3.TextButton(onClick = { showMorningPicker = false }) {
-                                Text("关闭", color = InkMuted)
-                            }
-                        }
-                    )
-                }
             }
 
             SettingSection("数据", TodoIcon.DONE) {
@@ -1119,6 +1109,36 @@ fun SettingsDialog(
             GlassButton("完成", primary = true, onClick = onDismiss)
             Spacer(Modifier.height(12.dp))
         }
+    }
+
+    // ★选项弹窗挂在 dialogScope 之外：Popup 锚点才是根窗口，居中显示不偏移
+    if (showLeadPicker) {
+        val leadOptions = listOf(0, 5, 15, 30, 60)
+        GlassOptionPicker(
+            title = "提前提醒",
+            options = leadOptions.map { if (it == 0) "到点提醒" else "提前 $it 分钟" },
+            selectedIndex = leadOptions.indexOf(leadMinutes).coerceAtLeast(0),
+            onDismiss = { showLeadPicker = false },
+            onSelect = { idx ->
+                leadMinutes = leadOptions[idx]
+                Prefs.setInt(ctx, Prefs.KEY_REMIND_LEAD, leadMinutes)
+                onReminderChanged()
+            }
+        )
+    }
+    if (showMorningPicker) {
+        val morningOptions = listOf("07:00", "07:30", "08:00", "08:30", "09:00")
+        GlassOptionPicker(
+            title = "每日晨报时间",
+            options = morningOptions,
+            selectedIndex = morningOptions.indexOf(morningTime).coerceAtLeast(0),
+            onDismiss = { showMorningPicker = false },
+            onSelect = { idx ->
+                morningTime = morningOptions[idx]
+                Prefs.setString(ctx, Prefs.KEY_MORNING_TIME, morningTime)
+                onReminderChanged()
+            }
+        )
     }
 }
 

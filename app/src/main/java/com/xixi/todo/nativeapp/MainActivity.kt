@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         com.xixi.todo.nativeapp.data.ReminderScheduler.ensureChannel(this)
         if (!granted) {
-            android.widget.Toast.makeText(this, "未授权通知，到点不会提醒", android.widget.Toast.LENGTH_LONG).show()
+            com.xixi.todo.nativeapp.ui.AppToast.show("未授权通知，到点不会提醒")
         }
     }
 
@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
     fun requestNotifPermission() {
         val scheduler = com.xixi.todo.nativeapp.data.ReminderScheduler
         if (scheduler.areEnabled(this)) {
-            android.widget.Toast.makeText(this, "通知已开启，到点会弹顶部横幅", android.widget.Toast.LENGTH_SHORT).show()
+            com.xixi.todo.nativeapp.ui.AppToast.show("通知已开启，到点会弹顶部横幅")
             return
         }
         // 渠道被关（系统级开关还开着）→ 只能去设置页手动开
@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     fun requestBatteryWhitelist() {
         val scheduler = com.xixi.todo.nativeapp.data.ReminderScheduler
         if (scheduler.isIgnoringBatteryOptimizations(this)) {
-            android.widget.Toast.makeText(this, "已加入电池优化白名单，提醒不会被冻结", android.widget.Toast.LENGTH_SHORT).show()
+            com.xixi.todo.nativeapp.ui.AppToast.show("已加入电池优化白名单，提醒不会被冻结")
             return
         }
         val intent = scheduler.batteryOptimizationIntent(this) ?: scheduler.appDetailsIntent(this)
@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
             val fallback = scheduler.appDetailsIntent(this)
             if (fallback != null) {
                 try { startActivity(fallback) } catch (ignored: Throwable) {
-                    android.widget.Toast.makeText(this, "请到系统设置里给本 App 开启自启动", android.widget.Toast.LENGTH_LONG).show()
+                    com.xixi.todo.nativeapp.ui.AppToast.show("请到系统设置里给本 App 开启自启动")
                 }
             }
         }
@@ -101,7 +101,7 @@ class MainActivity : ComponentActivity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (t: Throwable) {
-            android.widget.Toast.makeText(this, "打不开系统设置，请手动到设置里允许通知", android.widget.Toast.LENGTH_LONG).show()
+            com.xixi.todo.nativeapp.ui.AppToast.show("打不开系统设置，请手动到设置里允许通知")
         }
     }
 
