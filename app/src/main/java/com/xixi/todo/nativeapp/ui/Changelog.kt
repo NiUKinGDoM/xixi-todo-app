@@ -11,6 +11,14 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.10", "2026-12-30",
+            added = listOf(
+                "粒子消散沿用原 FadeOutParticle 运动，改为半透明语义色并区分方向：删除红粒子从右往左、完成绿粒子从左往右"),
+            fixed = listOf(
+                "左滑删除先回弹归位再播粒子，修复粒子只显示零星几点的问题",
+                "卡片视图勾选框由圆形改为与列表一致的 5dp 小圆角方形"),
+            optimized = listOf(
+                "只替换粒子着色，消散节奏、擦除方向、补位与设置开关保持原样")),
         VersionNote("v1.0.6.9", "2026-12-30",
             added = listOf(
                 "删除与完成事项新增鸿蒙式光感粒子消散动画，覆盖两视图全部页面",

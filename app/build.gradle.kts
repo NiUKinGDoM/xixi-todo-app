@@ -24,7 +24,7 @@ android {
         //   第三段 = (vc / 11) % 11
         //   第二段 = (vc / 121) % 11
         //   每段 0~10 共 11 个值，满 10 进位 ⇒ 1.0.0.3 → 1.0.0.4 … 1.0.10.10 → 1.1.0.0
-        val vc = 75
+        val vc = 76
         versionCode = vc
         versionName = "1.${(vc / 121) % 11}.${(vc / 11) % 11}.${vc % 11}"
     }
@@ -95,6 +95,7 @@ dependencies {
     // ★旧底座暂留，待全部玻璃组件迁移完成后移除
     implementation("io.github.kyant0:backdrop:2.0.2")
     // ★鸿蒙式粒子消散（备选库：Vanish-Composable 0.0.2 在 JitPack 不可用且 Compose 版本过旧）
+    implementation("com.github.hoomanmmd.FadeOutParticle:core:2.0.6")
     implementation("com.github.hoomanmmd.FadeOutParticle:compose:2.0.6")
 
     // WebDAV 同步（坚果云）

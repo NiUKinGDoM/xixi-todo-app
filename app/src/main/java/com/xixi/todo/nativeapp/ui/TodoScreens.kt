@@ -66,7 +66,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import com.github.hoomanmmd.fadeoutparticle.compose.fadeOutParticle
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -320,8 +319,8 @@ fun MainContent(
                 val parentVanishing = vanish?.isVanishing(t.id) == true
                 Column(
                     Modifier.fillMaxWidth()
-                        .then(if (vanishState != null) Modifier.fadeOutParticle(vanishState, applyPadding = false)
-                              else Modifier)
+                        .then(if (vanishState != null) Modifier.fadeOutTinted(
+                            vanishState, vanish?.tintFor(t.id) ?: Color(0xFFFF5A5F)) else Modifier)
                         .animateItem()
                         .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
@@ -537,16 +536,11 @@ fun SwipeActionBox(
                             val fireToggle = finalX >= threshold || (isFling && finalX > 0f)
                             swiping = false
                             animJob[0] = swipeScope.launch {
-                                if (fireDelete) {
-                                    // 滑出整行宽度后再删，避免半路消失的跳变
-                                    val out = -(rowWidth.takeIf { it > 0f } ?: (threshold * 3f)) - 24.dp.toPx()
-                                    animate(x, out, animationSpec = tween(170)) { v, _ -> x = v }
-                                    onDelete()
-                                } else {
-                                    // 先平滑回弹到原位，再执行完成/恢复，避免行突然消失或变色
-                                    animate(x, 0f, animationSpec = tween(150)) { v, _ -> x = v }
-                                    if (fireToggle) onToggle()
-                                }
+                                // 先平滑回弹到原位，再由粒子层基于完整卡片采样消散；
+                                // 若先滑出屏幕外才 onDelete，粒子层截到空内容，只剩零星几点
+                                animate(x, 0f, animationSpec = tween(130)) { v, _ -> x = v }
+                                if (fireDelete) onDelete()
+                                else if (fireToggle) onToggle()
                             }
                             clickResetJob[0] = swipeScope.launch {
                                 delay(180)
@@ -603,7 +597,7 @@ fun TodoRow(
     /** 大项的分项进度文本，如 "1/3"；空串不显示 */
     subtaskProgress: String = "",
     /** 消散中的粒子状态；非 null 时才启用离屏粒子层，平时零开销 */
-    vanishState: com.github.hoomanmmd.fadeoutparticle.compose.FadeOutParticleState? = null,
+    vanishState: TintedFadeOutState? = null,
     /** 完成提交前先划掉标题 */
     forceStrike: Boolean = false,
     /** 消散期间禁用点击与滑动 */
@@ -644,7 +638,7 @@ fun TodoRow(
     }
     // 左滑删除 / 右滑完成：统一走 SwipeActionBox 的方向锁定 + 位移/速度判定
     Box(Modifier.fillMaxWidth().graphicsLayer { alpha = fadeAnim.value }.then(
-        if (vanishState != null) Modifier.fadeOutParticle(vanishState, applyPadding = false)
+        if (vanishState != null) Modifier.fadeOutTinted(vanishState, Color(0xFFFF5A5F))
         else Modifier
     )) {
     SwipeActionBox(

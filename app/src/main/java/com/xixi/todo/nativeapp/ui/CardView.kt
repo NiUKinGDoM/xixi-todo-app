@@ -45,7 +45,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.github.hoomanmmd.fadeoutparticle.compose.fadeOutParticle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -222,23 +221,27 @@ private fun CategoryIcon(symbol: String, tint: Color, modifier: Modifier = Modif
     }
 }
 
-/** 圆形勾选框：分类色描边 / 已完成灰实心白勾 */
+/** 方形勾选框（与列表 RoundCheckBox 一致）：分类色描边 / 已完成灰实心白勾 */
 @Composable
 private fun CardCheckBox(done: Boolean, tint: Color, onClick: () -> Unit) {
     val muted = InkMuted
     Canvas(
-        Modifier.size(20.dp).clip(CircleShape)
+        Modifier.size(20.dp).clip(RoundedCornerShape(5.dp))
             .safeClickable(onClickLabel = if (done) "取消完成" else "完成", onClick = onClick)
     ) {
         val st = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+        val r = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
         if (done) {
-            drawCircle(muted, size.width / 2f)
+            drawRoundRect(muted, size = size, cornerRadius = r)
             drawLine(Color.White, Offset(size.width * 0.28f, size.height * 0.52f),
                 Offset(size.width * 0.44f, size.height * 0.68f), size.width * 0.1f, StrokeCap.Round)
             drawLine(Color.White, Offset(size.width * 0.44f, size.height * 0.68f),
                 Offset(size.width * 0.74f, size.height * 0.34f), size.width * 0.1f, StrokeCap.Round)
         } else {
-            drawCircle(tint, size.width / 2f - 1.dp.toPx(), style = st)
+            val d = 2.dp.toPx()
+            drawRoundRect(tint, topLeft = Offset(d / 2, d / 2),
+                size = androidx.compose.ui.geometry.Size(size.width - d, size.height - d),
+                cornerRadius = r, style = st)
         }
     }
 }
@@ -310,7 +313,7 @@ private fun CardTaskLine(
     }
     Box(Modifier.fillMaxWidth().graphicsLayer { alpha = fadeAnim.value }.then(
         if (applyVanish && vanishState != null)
-            Modifier.fadeOutParticle(vanishState, applyPadding = false)
+            Modifier.fadeOutTinted(vanishState, vanish?.tintFor(todo.id) ?: Color(0xFFFF5A5F))
         else Modifier
     )) {
     // 左滑删除 / 右滑完成 / 长按多选：与普通视图共用 SwipeActionBox 判定
@@ -627,7 +630,8 @@ private fun LazyTaskRow(
     Column(
         itemModifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
             .then(if (vanishState != null)
-                Modifier.fadeOutParticle(vanishState, applyPadding = false)
+                Modifier.fadeOutTinted(vanishState,
+                    LocalVanish.current?.tintFor(todo.id) ?: Color(0xFFFF5A5F))
             else Modifier)
             .clip(RoundedCornerShape(Radii.SUB.dp))
             .flatCard(veil = 0.55f, dark = LocalIsDark.current)

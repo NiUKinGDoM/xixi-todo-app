@@ -270,12 +270,22 @@ check("添加钮与底栏并排同排、压缩让位且换边动画零重组",
 
 check("删除/完成粒子消散覆盖两视图全页面并可由设置开关控制",
       "class VanishCoordinator" in read(UI / "VanishCoordinator.kt")
-      and "fadeOutParticle" in read(UI / "TodoScreens.kt")
-      and "fadeOutParticle" in read(UI / "CardView.kt")
+      and "fadeOutTinted" in read(UI / "TodoScreens.kt")
+      and "fadeOutTinted" in read(UI / "CardView.kt")
       and "animateItem()" in read(UI / "TodoScreens.kt")
       and "animateItem()" in read(UI / "CardView.kt")
       and "KEY_VANISH" in read(SRC / "data" / "Prefs.kt")
       and "粒子消散动画" in read(UI / "TodoDialogs.kt"))
+
+check("沿用 FadeOutParticle 原运动，删除红/完成绿半透明着色，勾选框全为方形",
+      "VanishKind.DELETE" in read(UI / "VanishCoordinator.kt")
+      and "VanishKind.COMPLETE" in read(UI / "VanishCoordinator.kt")
+      and "0xFFFF5A5F" in read(UI / "VanishCoordinator.kt")
+      and "0xFF35C08A" in read(UI / "VanishCoordinator.kt")
+      and "generateParticles" in read(UI / "TintedFadeOutParticle.kt")
+      and "VanishKind.COMPLETE" in read(UI / "TintedFadeOutParticle.kt")
+      and "leftToRight" in read(UI / "TintedFadeOutParticle.kt")
+      and "Modifier.size(20.dp).clip(RoundedCornerShape(5.dp))" in read(UI / "CardView.kt"))
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

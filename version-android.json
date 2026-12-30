@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.6.9",
-  "version": "1.0.6.9",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.9/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.9/xixi-todo-android.apk",
-  "notes": "【新增】\n- 删除与完成事项新增鸿蒙式光感粒子消散动画，覆盖普通视图全部/未完成/已逾期/完成与卡片视图星标/计划周月年/已完成每个页面\n- 设置 → 外观新增「粒子消散动画」开关（默认开、持久化），低端机自动降级为普通动画\n【修复】\n- 批量波浪消散时序修正：先启动的卡片粒子时长按错开跨度补齐，避免第一波播完后空框等待最后波提交\n【优化】\n- 大项完成按「先划掉标题→整卡粒子消散→夸张礼花→平滑补位」编排；父子任务随整卡一起消散；取消完成与撤销删除 260ms 淡入恢复；消散中禁用点击与滑动",
-  "published": "2026-12-30T15:15:00",
-  "versionCode": 75,
+  "tag": "v1.0.6.10",
+  "version": "1.0.6.10",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.10/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.10/xixi-todo-android.apk",
+  "notes": "【新增】\n- 粒子消散沿用原 FadeOutParticle 运动，改为半透明语义色并区分方向：删除红粒子从右往左、完成绿粒子从左往右\n【修复】\n- 左滑删除先回弹归位再播粒子，修复粒子只显示零星几点的问题\n- 卡片视图勾选框由圆形改为与列表一致的 5dp 小圆角方形\n【优化】\n- 仅替换粒子着色与方向，消散节奏、补位与设置开关保持原样",
+  "published": "2026-12-30T15:35:00",
+  "versionCode": 76,
   "date": "2026-12-30"
 }

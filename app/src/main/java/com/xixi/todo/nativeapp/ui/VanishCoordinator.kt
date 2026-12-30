@@ -9,16 +9,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
-import com.github.hoomanmmd.fadeoutparticle.compose.FadeOutParticleState
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 鸿蒙式粒子消散调度（基于 FadeOutParticle compose 2.0.6）：
- * · 删除/完成先播 700ms 先快后慢的带原色粒子飘散，约 0.8（560ms）时提交数据，补位提前开始
- * · 批量波浪默认 65ms 错开；先启动的卡片粒子时长按错开跨度补齐，保证统一提交时所有卡片
- *   都接近尾声，不会出现「第一波播完、空框等着最后波」的空白停留
+ * 鸿蒙式粒子消散调度（沿用 FadeOutParticle 原版运动与擦除，仅粒子改半透明红/绿）：
+ * · 删除 700ms 先快后慢，约 0.8（560ms）时提交数据，animateItem 平滑补位
+ * · 批量默认 65ms 错开；先启动的卡片粒子时长按错开跨度补齐，统一提交时都接近尾声
  * · 低端机（isLowRamDevice 或 ≤2 核）自动降级为普通动画，不做粒子采样
  * · 撤销/恢复时 reset() 把卡片还原
  */
@@ -27,7 +26,7 @@ class VanishCoordinator(
     private val enabled: () -> Boolean,
     private val lowEnd: Boolean
 ) {
-    val states: SnapshotStateMap<String, FadeOutParticleState> = mutableStateMapOf()
+    val states: SnapshotStateMap<String, TintedFadeOutState> = mutableStateMapOf()
     var vanishingIds: Set<String> by mutableStateOf(emptySet())
         private set
     /** 完成前先划掉标题的卡片（划掉 260ms → 粒子消散 → 提交完成） */
@@ -38,21 +37,25 @@ class VanishCoordinator(
         private set
 
     val active: Boolean get() = enabled() && !lowEnd
+    fun isLowEnd(): Boolean = lowEnd
 
     fun isVanishing(id: String): Boolean = id in vanishingIds
     fun isStriking(id: String): Boolean = id in strikeIds
     fun isRestoring(id: String): Boolean = id in restoringIds
-    fun stateFor(id: String): FadeOutParticleState? = states[id]
+    fun stateFor(id: String): TintedFadeOutState? = states[id]
+    fun tintFor(id: String): Color =
+        if (states[id]?.kind == VanishKind.COMPLETE) Color(0xFF35C08A) else Color(0xFFFF5A5F)
 
     fun vanishThen(
         ids: List<String>,
+        kind: VanishKind = VanishKind.DELETE,
         staggerMs: Long = 65L,
         preDelayMs: Long = 0L,
         onCommit: () -> Unit
     ) {
         if (!active || ids.isEmpty()) { onCommit(); return }
         val unique = ids.distinct()
-        unique.forEach { states.putIfAbsent(it, FadeOutParticleState()) }
+        unique.forEach { states.putIfAbsent(it, TintedFadeOutState(kind)) }
         vanishingIds = vanishingIds + unique
         scope.launch {
             if (preDelayMs > 0L) delay(preDelayMs)
@@ -61,7 +64,7 @@ class VanishCoordinator(
             val duration = 700L + span
             unique.forEachIndexed { idx, id ->
                 if (idx > 0 && staggerMs > 0L) delay(staggerMs)
-                states[id]?.start(durationMillis = duration.toInt())
+                states[id]?.start(duration.toInt())
             }
             delay(560L)   // triggerFinishAt ≈ 0.8，让后续事项平滑补位
             vanishingIds = vanishingIds - unique.toSet()
@@ -71,11 +74,12 @@ class VanishCoordinator(
         }
     }
 
-    /** 完成大项：先划掉标题（260ms），再整卡粒子消散，最后提交完成与喝彩 */
+    /** 完成大项：先划掉标题（260ms），再绿色粒子消散，最后提交完成与喝彩 */
     fun completeThen(id: String, onCommit: () -> Unit) {
         if (!active) { onCommit(); return }
         strikeIds = strikeIds + id
-        vanishThen(listOf(id), staggerMs = 0L, preDelayMs = 260L, onCommit = onCommit)
+        vanishThen(listOf(id), kind = VanishKind.COMPLETE, staggerMs = 0L,
+            preDelayMs = 260L, onCommit = onCommit)
     }
 
     /** 取消完成/撤销恢复：260ms 淡入，不生硬出现 */
