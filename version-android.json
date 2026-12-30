@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.6.6",
-  "version": "1.0.6.6",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.6/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.6/xixi-todo-android.apk",
-  "notes": "【新增】\n- 完成待办时播放礼花喝彩动画（尊重系统减少动效设置）\n- 勾选完成加删除线划掉动画，不再瞬间生硬变化\n【修复】\n- 双击底栏按钮回到本按钮页面的最上层（重置分类筛选/计划周月年下钻并回顶），不再强制回默认栏\n- 去掉左右滑切页，消除与行内左滑删除/右滑完成的误触\n- 分项任务在星标/计划周月年/已完成/普通列表全部可见，修复分项勾选后完成框不刷新的问题\n【优化】\n- 分项行直接订阅全量待办状态，勾选与 ↳ 进度实时同步",
-  "published": "2026-12-30T12:50:00",
-  "versionCode": 72,
+  "tag": "v1.0.6.7",
+  "version": "1.0.6.7",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.7/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.7/xixi-todo-android.apk",
+  "notes": "【新增】\n- 大项完成播放更夸张的喝彩礼花：底部中央 + 左右两侧三处齐发、120 片彩色纸片与圆点\n【修复】\n- 大项完成此前漏触发礼花，导致完成后直接生硬消失；现在补上夸张喝彩\n【优化】\n- 分项/普通任务仍用 48 片轻量礼花，两档强度区分，均尊重系统减少动效设置",
+  "published": "2026-12-30T13:00:00",
+  "versionCode": 73,
   "date": "2026-12-30"
 }

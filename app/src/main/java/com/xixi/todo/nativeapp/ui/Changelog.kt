@@ -11,6 +11,13 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.7", "2026-12-30",
+            added = listOf(
+                "大项完成播放更夸张的喝彩礼花：底部中央 + 左右两侧三处齐发、120 片彩色纸片与圆点"),
+            fixed = listOf(
+                "大项完成此前漏触发礼花，导致完成后直接生硬消失；现在补上夸张喝彩"),
+            optimized = listOf(
+                "分项/普通任务仍用 48 片轻量礼花，两档强度区分，均尊重系统减少动效设置")),
         VersionNote("v1.0.6.6", "2026-12-30",
             added = listOf(
                 "完成待办时播放礼花喝彩动画（尊重系统减少动效设置）",

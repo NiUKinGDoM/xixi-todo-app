@@ -451,11 +451,15 @@ fun TodoApp(
 
     // 完成待办时的礼花喝彩触发计数（尊重系统「动画缩放=0」的减少动效设置）
     var confettiTrigger by remember { mutableStateOf(0L) }
-    fun celebrate() {
+    var confettiBig by remember { mutableStateOf(false) }
+    fun celebrate(big: Boolean = false) {
         val scale = android.provider.Settings.Global.getFloat(
             ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
         )
-        if (scale > 0f) confettiTrigger = System.currentTimeMillis()
+        if (scale > 0f) {
+            confettiBig = big
+            confettiTrigger = System.currentTimeMillis()
+        }
     }
 
     /** 勾选/取消待办；大项完成或恢复时联动其分项（与桌面 toggle 一致） */
@@ -472,6 +476,8 @@ fun TodoApp(
                 }
             } else {
                 todos[i] = advanceRepeat(t)
+                // 大项真正完成（非重复任务滚下周期）时放更夸张的三处齐发礼花
+                if (t.repeat == "none") celebrate(big = true)
                 val nowT = System.currentTimeMillis()
                 for (j in todos.indices) {
                     val k = todos[j]
@@ -965,7 +971,7 @@ fun TodoApp(
                 )
                 // 完成待办时的礼花喝彩：覆盖在浮层之上，不拦截点击
                 ConfettiOverlay(
-                    trigger = confettiTrigger, dark = isDark,
+                    trigger = confettiTrigger, big = confettiBig, dark = isDark,
                     modifier = Modifier.fillMaxSize().zIndex(10f)
                 )
             }
