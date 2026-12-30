@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import com.github.hoomanmmd.fadeoutparticle.compose.fadeOutParticle
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -136,7 +137,9 @@ fun MainContent(
     onEnterMulti: (String) -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     /** 长按拖拽排序：回传当前显示顺序的 id 列表，由 TodoApp 写入 order 并持久化 */
-    onReorder: (List<String>) -> Unit = {}
+    onReorder: (List<String>) -> Unit = {},
+    /** 粒子消散调度；null 时退化为普通动画 */
+    vanish: VanishCoordinator? = null
 ) {
     val today = java.time.LocalDate.now().toString()
     // ★滚动时每条卡片重组都要算一遍"明天"，提到父级算一次传下去。
@@ -313,8 +316,13 @@ fun MainContent(
                         .thenBy { it.order ?: Int.MAX_VALUE }
                         .thenBy { it.createdAt }
                 )
+                val vanishState = vanish?.stateFor(t.id)
+                val parentVanishing = vanish?.isVanishing(t.id) == true
                 Column(
                     Modifier.fillMaxWidth()
+                        .then(if (vanishState != null) Modifier.fadeOutParticle(vanishState, applyPadding = false)
+                              else Modifier)
+                        .animateItem()
                         .zIndex(if (isDragging) 2f else 0f)
                         .graphicsLayer {
                             if (isDragging) {
@@ -326,12 +334,18 @@ fun MainContent(
                 ) {
                     TodoRow(t, today, tomorrow, cb, multiSelect, t.id in selectedIds,
                         dragEnabled = draggingId == null,
-                        subtaskProgress = if (kids.isEmpty()) "" else "${kids.count { it.done }}/${kids.size}")
+                        subtaskProgress = if (kids.isEmpty()) "" else "${kids.count { it.done }}/${kids.size}",
+                        forceStrike = vanish?.isStriking(t.id) == true,
+                        interactionEnabled = !parentVanishing,
+                        restoring = vanish?.isRestoring(t.id) == true)
                     kids.forEach { k ->
                         Spacer(Modifier.height(6.dp))
                         Box(Modifier.fillMaxWidth().padding(start = 26.dp)) {
                             TodoRow(k, today, tomorrow, cb, multiSelect, k.id in selectedIds,
-                                dragEnabled = draggingId == null, subtask = true)
+                                dragEnabled = draggingId == null, subtask = true,
+                                interactionEnabled = !parentVanishing,
+                                forceStrike = vanish?.isStriking(k.id) == true,
+                                restoring = vanish?.isRestoring(k.id) == true)
                         }
                     }
                 }
@@ -587,8 +601,23 @@ fun TodoRow(
     /** true=分项（缩进由外层负责，隐藏右侧三钮、字号小一档） */
     subtask: Boolean = false,
     /** 大项的分项进度文本，如 "1/3"；空串不显示 */
-    subtaskProgress: String = ""
+    subtaskProgress: String = "",
+    /** 消散中的粒子状态；非 null 时才启用离屏粒子层，平时零开销 */
+    vanishState: com.github.hoomanmmd.fadeoutparticle.compose.FadeOutParticleState? = null,
+    /** 完成提交前先划掉标题 */
+    forceStrike: Boolean = false,
+    /** 消散期间禁用点击与滑动 */
+    interactionEnabled: Boolean = true,
+    /** 恢复时淡入，不生硬出现 */
+    restoring: Boolean = false
 ) {
+    val fadeAnim = remember { Animatable(if (restoring) 0f else 1f) }
+    LaunchedEffect(restoring) {
+        if (restoring) {
+            fadeAnim.snapTo(0f)
+            fadeAnim.animateTo(1f, tween(260))
+        }
+    }
     // 日期可能是脏数据，parse 前先校验，否则 "2026-1-5" 也能比；格式不对就当不逾期
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
     // 重复值存英文（跟桌面同一份数据），显示时翻成中文
@@ -614,9 +643,13 @@ fun TodoRow(
         else -> todo.due
     }
     // 左滑删除 / 右滑完成：统一走 SwipeActionBox 的方向锁定 + 位移/速度判定
+    Box(Modifier.fillMaxWidth().graphicsLayer { alpha = fadeAnim.value }.then(
+        if (vanishState != null) Modifier.fadeOutParticle(vanishState, applyPadding = false)
+        else Modifier
+    )) {
     SwipeActionBox(
         todo = todo,
-        enabled = !multiSelect && dragEnabled,
+        enabled = !multiSelect && dragEnabled && interactionEnabled,
         onDelete = { cb.delete(todo) },
         onToggle = { cb.toggle(todo) }
     ) { swiping, swipeConsumedClick ->
@@ -645,6 +678,7 @@ fun TodoRow(
         // ★长按不再弹多选/额外 UI，直接由列表长按拖拽排序；点标题看详情
         Column(
             Modifier.weight(1f).safeClickable(
+                enabled = interactionEnabled,
                 onClickLabel = "查看详情",
                 onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
                           else ({ if (!liveSwipeConsumedClick.value && !liveSwiping.value) cb.detail(todo) })
@@ -669,7 +703,7 @@ fun TodoRow(
                     fontSize = if (compact || subtask) 14.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
-                    modifier = Modifier.weight(1f).strikeThrough(todo.done)
+                    modifier =             Modifier.weight(1f).strikeThrough(todo.done || forceStrike)
                 )
             }
             val meta = listOf(dueText, todo.time, repeatText, todo.note.takeIf { it.isNotBlank() })
@@ -707,6 +741,7 @@ fun TodoRow(
             }
         }
         }
+    }
     }
 }
 

@@ -164,6 +164,7 @@ fun TodoApp(
     }
     // ★2026-12-24 卡片视图：设置中独立开关，关闭时完整保留原 Liquid 界面与四段底栏
     var cardViewOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_CARD_VIEW, false)) }
+    var vanishOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_VANISH, true)) }
     // ★2026-12-30 添加钮与底栏并排、按拇指热区左右换边（自动开关 + 锁定侧开关）
     var addAutoSide by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, true)) }
     var addLockLeft by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, false)) }
@@ -205,6 +206,7 @@ fun TodoApp(
         }
     }
     val scope = rememberCoroutineScope()
+    val vanish = rememberVanishCoordinator(ctx, scope) { vanishOn }
 
     // ★切筛选页/双击底栏都回顶层：原来 LazyColumn 保留上一页滚动偏移，
     //   从「完成」切到「全部」还停在中下部，看着像没切换。
@@ -357,7 +359,7 @@ fun TodoApp(
 
     /** 分类定义改动后防抖 2 秒同步到云端；与 todos.json 各自时间戳、互不覆盖。 */
     /** 删除并记下原位置，5 秒内可通过撤销小条恢复；不弹确认框 */
-    fun deleteTodos(ids: Set<String>) {
+    fun applyDeleteTodos(ids: Set<String>) {
         if (ids.isEmpty()) return
         // 删大项时连带删其分项，避免留下找不到父项的孤儿
         val allIds = ids.toMutableSet()
@@ -389,11 +391,20 @@ fun TodoApp(
         }
     }
 
+    /** 删除入口：先播粒子消散，约 0.8 时提交删除并显示撤销条；关闭开关则立即删除 */
+    fun deleteTodos(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        // 父项已在本次删除集合中时，子项随父卡一起消散，不单独再播一层
+        val roots = ids.filter { id -> todos.firstOrNull { it.id == id }?.parentId !in ids }
+        vanish.vanishThen(roots, staggerMs = 65L) { applyDeleteTodos(ids) }
+    }
+
     fun undoDelete() {
         val batch = undoBatch ?: return
         undoJob?.cancel()
         batch.sortedBy { it.first }.forEach { (i, t) ->
-            todos.add(i.coerceAtMost(todos.size), t)
+            vanish.reset(t.id)
+            vanish.restoreWithFade(t.id) { todos.add(i.coerceAtMost(todos.size), t) }
         }
         undoBatch = null
         persist()
@@ -462,8 +473,8 @@ fun TodoApp(
         }
     }
 
-    /** 勾选/取消待办；大项完成或恢复时联动其分项（与桌面 toggle 一致） */
-    fun toggleTodo(todo: Todo) {
+    /** 实际提交完成/恢复；大项完成或恢复时联动其分项（与桌面 toggle 一致） */
+    fun applyToggleTodo(todo: Todo) {
         val i = todos.indexOfFirst { it.id == todo.id }
         if (i < 0) return
         val t = todos[i]
@@ -476,8 +487,6 @@ fun TodoApp(
                 }
             } else {
                 todos[i] = advanceRepeat(t)
-                // 大项真正完成（非重复任务滚下周期）时放更夸张的三处齐发礼花
-                if (t.repeat == "none") celebrate(big = true)
                 val nowT = System.currentTimeMillis()
                 for (j in todos.indices) {
                     val k = todos[j]
@@ -487,9 +496,28 @@ fun TodoApp(
         } else {
             todos[i] = if (t.done) t.copy(done = false, doneAt = null)
                         else t.copy(done = true, doneAt = System.currentTimeMillis())
-            if (!t.done) celebrate()
         }
         persist()
+    }
+
+    /** 勾选/取消待办统一入口：大项先划掉→粒子消散→提交+喝彩；分项只划掉；取消完成淡入恢复 */
+    fun toggleTodo(todo: Todo) {
+        val i = todos.indexOfFirst { it.id == todo.id }
+        if (i < 0) return
+        val t = todos[i]
+        when {
+            t.parentId.isBlank() && !t.done ->
+                vanish.completeThen(t.id) {
+                    applyToggleTodo(t)
+                    celebrate(big = t.repeat == "none")
+                }
+            t.done -> vanish.restoreWithFade(t.id) { applyToggleTodo(t) }
+            else -> {
+                // 分项勾选：只做标题划掉动画，不整卡消散
+                applyToggleTodo(t)
+                celebrate()
+            }
+        }
     }
 
     /** 兼容旧调用点 */
@@ -818,7 +846,8 @@ fun TodoApp(
                                 onAdd = cardAdd,
                                 onSelectTab = cardSelectTab,
                                 onMoveTodo = { a, b -> moveTodoBefore(a, b) },
-                                onCommitReorder = { persist() }
+                                onCommitReorder = { persist() },
+                                vanish = vanish
                             )
                         } else {
                         MainContent(
@@ -855,7 +884,8 @@ fun TodoApp(
                                 multiSelect = true
                                 selectedIds = setOf(id)
                             },
-                            onReorder = { ids -> reorderTodos(ids) }
+                            onReorder = { ids -> reorderTodos(ids) },
+                            vanish = vanish
                         )
                         }
                     }
@@ -881,15 +911,20 @@ fun TodoApp(
                         },
                         onDone = {
                             // ★与单条勾选一致：重复任务要滚到下个周期，不能永久标完成
-                            val n = selectedIds.size
-                            todos.forEachIndexed { i, t ->
-                                if (t.id in selectedIds) {
-                                    todos[i] = if (t.repeat != "none") advanceRepeat(t)
-                                               else t.copy(done = true, doneAt = System.currentTimeMillis())
+                            val commit = {
+                                val n = selectedIds.size
+                                todos.forEachIndexed { i, t ->
+                                    if (t.id in selectedIds) {
+                                        todos[i] = if (t.repeat != "none") advanceRepeat(t)
+                                                   else t.copy(done = true, doneAt = System.currentTimeMillis())
+                                    }
                                 }
+                                persist(); multiSelect = false; selectedIds = emptySet()
+                                celebrate(big = true)
+                                AppToast.show("已处理 $n 条")
                             }
-                            persist(); multiSelect = false; selectedIds = emptySet()
-                            AppToast.show("已处理 $n 条")
+                            val targetIds = todos.filter { it.id in selectedIds && !it.done }.map { it.id }
+                            vanish.vanishThen(targetIds, staggerMs = 65L, onCommit = commit)
                         },
                         onPin = {
                             todos.forEachIndexed { i, t ->
@@ -1139,6 +1174,7 @@ fun TodoApp(
             },
             onAddAutoSide = { addAutoSide = it },
             onAddLockLeft = { addLockLeft = it },
+            onVanish = { vanishOn = it },
             onReminderChanged = {
                 com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, todos)
             },

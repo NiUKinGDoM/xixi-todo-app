@@ -268,6 +268,15 @@ check("添加钮与底栏并排同排、压缩让位且换边动画零重组",
       and _mb.count(".width(barWidth)") >= 2
       and "hideAddButton = false" in _app)
 
+check("删除/完成粒子消散覆盖两视图全页面并可由设置开关控制",
+      "class VanishCoordinator" in read(UI / "VanishCoordinator.kt")
+      and "fadeOutParticle" in read(UI / "TodoScreens.kt")
+      and "fadeOutParticle" in read(UI / "CardView.kt")
+      and "animateItem()" in read(UI / "TodoScreens.kt")
+      and "animateItem()" in read(UI / "CardView.kt")
+      and "KEY_VANISH" in read(SRC / "data" / "Prefs.kt")
+      and "粒子消散动画" in read(UI / "TodoDialogs.kt"))
+
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))

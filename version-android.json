@@ -1,10 +1,10 @@
 {
-  "tag": "v1.0.6.8",
-  "version": "1.0.6.8",
-  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.8/xixi-todo-android.apk",
-  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.8/xixi-todo-android.apk",
-  "notes": "【新增】\n- 设置页「提前提醒」「晨报时间」改成与全站一致的玻璃选项弹窗，替换原生 AlertDialog\n【修复】\n- 修复嵌套选项弹窗错位超出屏幕、关闭自动换边时添加钮跳回右侧的问题\n- 设置页图标颜色统一为靛蓝，状态色只保留在徽章上；5 处原生 Toast 改为应用内提示\n【优化】\n- 设置页选项弹窗与「重复」选择器同源，玻璃视觉与返回键层级一致",
-  "published": "2026-12-30T13:45:00",
-  "versionCode": 74,
+  "tag": "v1.0.6.9",
+  "version": "1.0.6.9",
+  "apk": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.9/xixi-todo-android.apk",
+  "url": "https://github.com/NiUKinGDoM/xixi-todo-app/releases/download/v1.0.6.9/xixi-todo-android.apk",
+  "notes": "【新增】\n- 删除与完成事项新增鸿蒙式光感粒子消散动画，覆盖普通视图全部/未完成/已逾期/完成与卡片视图星标/计划周月年/已完成每个页面\n- 设置 → 外观新增「粒子消散动画」开关（默认开、持久化），低端机自动降级为普通动画\n【修复】\n- 批量波浪消散时序修正：先启动的卡片粒子时长按错开跨度补齐，避免第一波播完后空框等待最后波提交\n【优化】\n- 大项完成按「先划掉标题→整卡粒子消散→夸张礼花→平滑补位」编排；父子任务随整卡一起消散；取消完成与撤销删除 260ms 淡入恢复；消散中禁用点击与滑动",
+  "published": "2026-12-30T15:15:00",
+  "versionCode": 75,
   "date": "2026-12-30"
 }

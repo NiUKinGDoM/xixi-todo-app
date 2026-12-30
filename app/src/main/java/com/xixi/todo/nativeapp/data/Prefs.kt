@@ -21,6 +21,7 @@ object Prefs {
     const val KEY_LEGAL_AGREED_AT = "legal_agreed_at"
     const val KEY_SEEDED = "sample_seeded"                  // 示例记录已灌过（抹掉数据后不再复活）
     const val KEY_HAPTIC = "haptic_on"                       // 点击震动反馈（对齐 Web 版 hapticToggle，默认开）
+    const val KEY_VANISH = "vanish_animation_on"             // 删除/完成粒子消散动画（默认开）
     const val KEY_SHOW_FPS = "show_fps"                       // 顶栏显示帧率（对齐 Web 版 fpsToggle，默认关）
     const val KEY_OVERDUE_CARE_DAY = "overdue_care_day"       // 过期关怀弹窗上次出现的日期（一天一次）
     // ★2026-11-03 视图记忆（用户：「默认都是列表状态，也保留记忆功能」）

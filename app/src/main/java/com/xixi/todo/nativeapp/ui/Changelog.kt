@@ -11,6 +11,15 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.9", "2026-12-30",
+            added = listOf(
+                "删除与完成事项新增鸿蒙式光感粒子消散动画，覆盖两视图全部页面",
+                "设置 → 外观新增「粒子消散动画」开关（默认开、持久化），低端机自动降级"),
+            fixed = listOf(
+                "批量波浪消散时序修正：先启动的卡片粒子时长按错开跨度补齐，不留空框等待最后波提交"),
+            optimized = listOf(
+                "大项完成按「划掉标题 → 整卡粒子消散 → 夸张礼花 → 平滑补位」编排；父子整块消散",
+                "取消完成与撤销删除 260ms 淡入恢复；消散中禁用点击与滑动")),
         VersionNote("v1.0.6.8", "2026-12-30",
             added = listOf(
                 "设置页「提前提醒」「晨报时间」改成与全站一致的玻璃选项弹窗，替换原生 AlertDialog"),

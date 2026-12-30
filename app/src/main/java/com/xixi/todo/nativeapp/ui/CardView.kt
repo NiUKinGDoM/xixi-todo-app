@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.github.hoomanmmd.fadeoutparticle.compose.fadeOutParticle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -102,6 +103,7 @@ private val LocalCardReorderModifier = staticCompositionLocalOf<Modifier> { Modi
 
 /** 全量待办（含分项）：让分项行直接订阅 todos 状态，父页 remember 缓存大项列表时也能实时刷新勾选 */
 private val LocalAllTodos = staticCompositionLocalOf<List<Todo>> { emptyList() }
+private val LocalVanish = staticCompositionLocalOf<VanishCoordinator?> { null }
 
 private data class CategoryStyle(val name: String, val color: Color, val symbol: String)
 
@@ -286,16 +288,35 @@ private fun CardTaskLine(
     cb: RowCallbacks,
     /** 紧凑卡（星标瀑布流 / 周月年概览）内也展开分项并支持直接勾选 */
     showKids: Boolean = false,
-    selectedIds: Set<String> = emptySet()
+    selectedIds: Set<String> = emptySet(),
+    /** 外层 LazyTaskRow 已包粒子层时传 false，避免双层离屏 */
+    applyVanish: Boolean = true
 ) {
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
     val cs = todo.cardStyle()
     val subKids = LocalAllTodos.current.filter { it.parentId == todo.id }
     val subProgress = if (subKids.isEmpty()) "" else "↳ ${subKids.count { it.done }}/${subKids.size}"
+    val vanish = LocalVanish.current
+    val vanishState = vanish?.stateFor(todo.id)
+    val vEnabled = vanish?.isVanishing(todo.id) != true
+    val vStrike = vanish?.isStriking(todo.id) == true
+    val restoring = vanish?.isRestoring(todo.id) == true
+    val fadeAnim = remember { Animatable(if (restoring) 0f else 1f) }
+    LaunchedEffect(restoring) {
+        if (restoring) {
+            fadeAnim.snapTo(0f)
+            fadeAnim.animateTo(1f, androidx.compose.animation.core.tween(260))
+        }
+    }
+    Box(Modifier.fillMaxWidth().graphicsLayer { alpha = fadeAnim.value }.then(
+        if (applyVanish && vanishState != null)
+            Modifier.fadeOutParticle(vanishState, applyPadding = false)
+        else Modifier
+    )) {
     // 左滑删除 / 右滑完成 / 长按多选：与普通视图共用 SwipeActionBox 判定
     SwipeActionBox(
         todo = todo,
-        enabled = !multiSelect,
+        enabled = !multiSelect && vEnabled,
         onDelete = { cb.delete(todo) },
         onToggle = { cb.toggle(todo) }
     ) { swiping, swipeConsumedClick ->
@@ -324,7 +345,8 @@ private fun CardTaskLine(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 // ★长按不再进多选（让位给卡片视图长按拖拽排序）；点标题看详情
-                modifier = Modifier.strikeThrough(todo.done).safeClickable(
+                modifier = Modifier.strikeThrough(todo.done || vStrike).safeClickable(
+                    enabled = vEnabled,
                     onClickLabel = "查看详情",
                     onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
                               else ({ if (!liveSwipeConsumedClick.value && !liveSwiping.value) cb.detail(todo) })
@@ -391,6 +413,7 @@ private fun CardTaskLine(
         }
         if (showKids) SubtaskRows(todo.id, multiSelect, selectedIds, cb)
         }
+    }
     }
 }
 
@@ -597,15 +620,20 @@ private fun PlanSeg(current: String, onSelect: (String) -> Unit) {
 @Composable
 private fun LazyTaskRow(
     todo: Todo, today: String, dateTag: DateTag, showCategoryPill: Boolean,
-    compact: Boolean, multiSelect: Boolean, selectedIds: Set<String>, cb: RowCallbacks
+    compact: Boolean, multiSelect: Boolean, selectedIds: Set<String>, cb: RowCallbacks,
+    itemModifier: Modifier = Modifier
 ) {
+    val vanishState = LocalVanish.current?.stateFor(todo.id)
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+        itemModifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
+            .then(if (vanishState != null)
+                Modifier.fadeOutParticle(vanishState, applyPadding = false)
+            else Modifier)
             .clip(RoundedCornerShape(Radii.SUB.dp))
             .flatCard(veil = 0.55f, dark = LocalIsDark.current)
     ) {
         CardTaskLine(todo, today, dateTag, showCategoryPill, compact,
-            multiSelect, todo.id in selectedIds, cb)
+            multiSelect, todo.id in selectedIds, cb, applyVanish = false)
         // ★各视图统一的分项缩进行：可直接勾选完成框、点标题看详情
         SubtaskRows(todo.id, multiSelect, selectedIds, cb, compact)
     }
@@ -701,7 +729,8 @@ private fun StarPage(
                             onAdd = { onAdd(cs.name) })
                     }
                     items(list, key = { it.id }) { t ->
-                        LazyTaskRow(t, today, DateTag.SHORT, true, false, multiSelect, selectedIds, cb)
+                        LazyTaskRow(t, today, DateTag.SHORT, true, false, multiSelect, selectedIds, cb,
+                            itemModifier = Modifier.animateItem())
                     }
                     if (list.isEmpty()) {
                         item(key = "cat-empty-${cs.name}") {
@@ -751,13 +780,15 @@ private fun StarPage(
                     LazySectionHeader("星标", AccentIndigo, "${pinned.size} 项", onAdd = { onAdd(null) })
                 }
                 items(pinned, key = { it.id }) { t ->
-                    LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb)
+                    LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb,
+                        itemModifier = Modifier.animateItem())
                 }
                 item(key = "head-other") {
                     LazySectionHeader("其他待办", Palette.blue, "${others.size} 项", onAdd = { onAdd(null) })
                 }
                 items(others, key = { it.id }) { t ->
-                    LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb)
+                    LazyTaskRow(t, today, DateTag.SHORT, false, false, multiSelect, selectedIds, cb,
+                        itemModifier = Modifier.animateItem())
                 }
                 if (active.isEmpty()) {
                     item(key = "star-empty") {
@@ -912,7 +943,8 @@ private fun PlanPage(
                         }
                     } else {
                         items(dayList, key = { it.id }) { t ->
-                            LazyTaskRow(t, today, DateTag.NONE, true, false, multiSelect, selectedIds, cb)
+                            LazyTaskRow(t, today, DateTag.NONE, true, false, multiSelect, selectedIds, cb,
+                            itemModifier = Modifier.animateItem())
                         }
                     }
                 }
@@ -932,14 +964,16 @@ private fun PlanPage(
                             onAdd = { onAdd(null, null) })
                     }
                     items(undated, key = { it.id }) { t ->
-                        LazyTaskRow(t, today, DateTag.NONE, false, false, multiSelect, selectedIds, cb)
+                        LazyTaskRow(t, today, DateTag.NONE, false, false, multiSelect, selectedIds, cb,
+                        itemModifier = Modifier.animateItem())
                     }
                     item(key = "all-head-2") {
                         LazySectionHeader("按日期", Palette.teal, "${dated.size} 项",
                             onAdd = { onAdd(null, null) })
                     }
                     items(dated, key = { it.id }) { t ->
-                        LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb)
+                        LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb,
+                        itemModifier = Modifier.animateItem())
                     }
                 }
             }
@@ -1209,7 +1243,8 @@ private fun DonePage(
             }
         } else {
             items(done, key = { it.id }) { t ->
-                LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb)
+                LazyTaskRow(t, today, DateTag.FULL, false, false, multiSelect, selectedIds, cb,
+                        itemModifier = Modifier.animateItem())
             }
         }
     }
@@ -1233,7 +1268,8 @@ fun CardViewContent(
     onAdd: (String?, String?) -> Unit,
     onSelectTab: (String) -> Unit,
     onMoveTodo: (String, String) -> Unit = { _, _ -> },
-    onCommitReorder: () -> Unit = {}
+    onCommitReorder: () -> Unit = {},
+    vanish: VanishCoordinator? = null
 ) {
     ACTIVE_STYLES = stylesOf(categories)
     // ★不能用 remember{} 无 key 捕获 todos：调用方传的是过滤后的新 List，
@@ -1254,6 +1290,7 @@ fun CardViewContent(
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalAllTodos provides allTodos,
+            LocalVanish provides vanish,
             LocalCardReorderModifier provides reorderModifier
         ) {
         Column(

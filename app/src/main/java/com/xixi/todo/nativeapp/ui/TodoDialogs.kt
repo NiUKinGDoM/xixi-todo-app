@@ -654,6 +654,7 @@ fun SettingsDialog(
     onCategoryOn: (Boolean) -> Unit = {},
     onAddAutoSide: (Boolean) -> Unit = {},
     onAddLockLeft: (Boolean) -> Unit = {},
+    onVanish: (Boolean) -> Unit = {},
     categories: List<CategoryDef> = Categories.DEFAULT,
     onOpenCategories: () -> Unit = {},
     onCategoriesSynced: () -> Unit = {},
@@ -662,6 +663,7 @@ fun SettingsDialog(
     // ★2026-12-11 外观设置：主题三档 + 震动开关（底层早就有，设置页之前没入口）
     var themeMode by remember { mutableStateOf(ThemePrefs.load(ctx)) }
     var hapticOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_HAPTIC, true)) }
+    var vanishOn by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_VANISH, true)) }
     var addAutoSide by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_AUTO_SIDE, true)) }
     var addLockLeft by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_ADD_LOCK_LEFT, false)) }
     // 视图设置：卡片视图 + 分类功能（两个独立开关）
@@ -1007,6 +1009,13 @@ fun SettingsDialog(
                     hapticOn = !hapticOn
                     Prefs.setBool(ctx, Prefs.KEY_HAPTIC, hapticOn)
                     AppToast.show(if (hapticOn) "震动已开启" else "震动已关闭")
+                }
+                SettingSwitch("粒子消散动画", "删除与完成事项时的光感粒子飘散",
+                    vanishOn, TodoIcon.ALL) {
+                    vanishOn = !vanishOn
+                    Prefs.setBool(ctx, Prefs.KEY_VANISH, vanishOn)
+                    onVanish(vanishOn)
+                    AppToast.show(if (vanishOn) "粒子消散已开启" else "粒子消散已关闭")
                 }
             }
 
