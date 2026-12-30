@@ -100,8 +100,8 @@ import java.util.Locale
 
 private val LocalCardReorderModifier = staticCompositionLocalOf<Modifier> { Modifier }
 
-/** 卡片视图用的分项索引（大项 id -> 分项列表），由 CardViewContent 每次组合刷新 */
-private var CARD_KIDS: Map<String, List<Todo>> = emptyMap()
+/** 全量待办（含分项）：让分项行直接订阅 todos 状态，父页 remember 缓存大项列表时也能实时刷新勾选 */
+private val LocalAllTodos = staticCompositionLocalOf<List<Todo>> { emptyList() }
 
 private data class CategoryStyle(val name: String, val color: Color, val symbol: String)
 
@@ -283,11 +283,14 @@ private fun CardTaskLine(
     compact: Boolean,
     multiSelect: Boolean,
     selected: Boolean,
-    cb: RowCallbacks
+    cb: RowCallbacks,
+    /** 紧凑卡（星标瀑布流 / 周月年概览）内也展开分项并支持直接勾选 */
+    showKids: Boolean = false,
+    selectedIds: Set<String> = emptySet()
 ) {
     val overdue = !todo.done && isValidDate(todo.due) && todo.due < today
     val cs = todo.cardStyle()
-    val subKids = CARD_KIDS[todo.id].orEmpty()
+    val subKids = LocalAllTodos.current.filter { it.parentId == todo.id }
     val subProgress = if (subKids.isEmpty()) "" else "↳ ${subKids.count { it.done }}/${subKids.size}"
     // 左滑删除 / 右滑完成 / 长按多选：与普通视图共用 SwipeActionBox 判定
     SwipeActionBox(
@@ -298,6 +301,7 @@ private fun CardTaskLine(
     ) { swiping, swipeConsumedClick ->
         val liveSwiping = androidx.compose.runtime.rememberUpdatedState(swiping)
         val liveSwipeConsumedClick = androidx.compose.runtime.rememberUpdatedState(swipeConsumedClick)
+        Column {
         Row(
             Modifier.fillMaxWidth()
                 .then(if (multiSelect && selected) Modifier.flatCard(veil = 0.75f, dark = LocalIsDark.current)
@@ -318,10 +322,9 @@ private fun CardTaskLine(
                 fontSize = if (compact) 14.sp else 16.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
-                textDecoration = if (todo.done) TextDecoration.LineThrough else null,
                 overflow = TextOverflow.Ellipsis,
                 // ★长按不再进多选（让位给卡片视图长按拖拽排序）；点标题看详情
-                modifier = Modifier.safeClickable(
+                modifier = Modifier.strikeThrough(todo.done).safeClickable(
                     onClickLabel = "查看详情",
                     onClick = if (multiSelect) ({ cb.toggleSelect(todo.id) })
                               else ({ if (!liveSwipeConsumedClick.value && !liveSwiping.value) cb.detail(todo) })
@@ -385,6 +388,46 @@ private fun CardTaskLine(
             Spacer(Modifier.width(4.dp))
             StarMark(todo.pinned) { cb.pin(todo) }
         }
+        }
+        if (showKids) SubtaskRows(todo.id, multiSelect, selectedIds, cb)
+        }
+    }
+}
+
+/** 各视图通用的分项缩进行：勾选框直接生效，标题带划掉动画 */
+@Composable
+private fun SubtaskRows(
+    parentId: String,
+    multiSelect: Boolean,
+    selectedIds: Set<String>,
+    cb: RowCallbacks,
+    compact: Boolean = true
+) {
+    val kids = LocalAllTodos.current.filter { it.parentId == parentId }.sortedWith(
+        compareBy<Todo> { it.done }.thenBy { it.order ?: Int.MAX_VALUE }.thenBy { it.createdAt }
+    )
+    if (kids.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(start = if (compact) 30.dp else 36.dp, end = 12.dp, bottom = 4.dp)) {
+        kids.sortedWith(compareBy<Todo> { it.done }.thenBy { it.order ?: Int.MAX_VALUE }
+            .thenBy { it.createdAt }).forEach { k ->
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (multiSelect) RoundSelectBox(k.id in selectedIds) { cb.toggleSelect(k.id) }
+                else RoundCheckBox(k.done) { cb.toggle(k) }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    k.title,
+                    color = if (k.done) InkMuted else InkSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).strikeThrough(k.done).safeClickable(
+                        onClick = if (multiSelect) ({ cb.toggleSelect(k.id) }) else ({ cb.detail(k) })
+                    )
+                )
+            }
         }
     }
 }
@@ -456,7 +499,7 @@ private fun CategoryCard(
                 }
                 // ★分类卡显示短日期胶囊（今天 / N日，逾期红），不再把正常截止日期全藏掉
                 CardTaskLine(t, today, DateTag.SHORT, true, true,
-                    multiSelect, t.id in selectedIds, cb)
+                    multiSelect, t.id in selectedIds, cb, showKids = true, selectedIds = selectedIds)
             }
             if (items.size > maxItems) {
                 Box(
@@ -556,7 +599,6 @@ private fun LazyTaskRow(
     todo: Todo, today: String, dateTag: DateTag, showCategoryPill: Boolean,
     compact: Boolean, multiSelect: Boolean, selectedIds: Set<String>, cb: RowCallbacks
 ) {
-    val kids = CARD_KIDS[todo.id].orEmpty()
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(Radii.SUB.dp))
@@ -564,33 +606,8 @@ private fun LazyTaskRow(
     ) {
         CardTaskLine(todo, today, dateTag, showCategoryPill, compact,
             multiSelect, todo.id in selectedIds, cb)
-        // ★2026-12-30 卡片视图也适配分项：大项卡片下缩进列出分项，可直接勾选/看进度
-        if (kids.isNotEmpty()) {
-            kids.sortedWith(compareBy<Todo> { it.done }.thenBy { it.order ?: Int.MAX_VALUE }
-                .thenBy { it.createdAt }).forEach { k ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .padding(start = if (compact) 30.dp else 36.dp, end = 12.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RoundCheckBox(k.done) {
-                        if (multiSelect) cb.toggleSelect(k.id) else cb.toggle(k)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        k.title,
-                        color = if (k.done) InkMuted else InkSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textDecoration = if (k.done) TextDecoration.LineThrough else null,
-                        modifier = Modifier.weight(1f).safeClickable(
-                            onClick = if (multiSelect) ({ cb.toggleSelect(k.id) }) else ({ cb.detail(k) })
-                        )
-                    )
-                }
-            }
-        }
+        // ★各视图统一的分项缩进行：可直接勾选完成框、点标题看详情
+        SubtaskRows(todo.id, multiSelect, selectedIds, cb, compact)
     }
 }
 
@@ -619,10 +636,13 @@ private fun StarPage(
     multiSelect: Boolean,
     selectedIds: Set<String>,
     onExitMulti: () -> Unit,
-    onAdd: (String?) -> Unit
+    onAdd: (String?) -> Unit,
+    resetTick: Int = 0
 ) {
     var selectedCategory by remember { mutableStateOf("") }
     LaunchedEffect(categoryOn) { if (!categoryOn) selectedCategory = "" }
+    // 点底栏星标按钮：退出分类下钻，回到显示全部分类的最上层
+    LaunchedEffect(resetTick) { if (resetTick > 0) selectedCategory = "" }
     LaunchedEffect(ACTIVE_STYLES) {
         if (selectedCategory.isNotBlank() && ACTIVE_STYLES.none { it.name == selectedCategory }) {
             selectedCategory = ""
@@ -760,11 +780,20 @@ private fun PlanPage(
     multiSelect: Boolean,
     selectedIds: Set<String>,
     onAdd: (String?, String?) -> Unit,
-    onSelectTab: (String) -> Unit
+    onSelectTab: (String) -> Unit,
+    resetTick: Int = 0
 ) {
     var mode by remember { mutableStateOf("week") }
     var anchor by remember { mutableStateOf(LocalDate.now()) }
     var selectedDay by remember { mutableStateOf(LocalDate.now()) }
+    // 点底栏计划按钮：回到周视图顶层（取消月/年/日下钻）
+    LaunchedEffect(resetTick) {
+        if (resetTick > 0) {
+            mode = "week"
+            anchor = LocalDate.now()
+            selectedDay = LocalDate.now()
+        }
+    }
     val active = remember(todos) { todos.filter { !it.done } }
     val overdueCnt = remember(todos, today) {
         active.count { isValidDate(it.due) && it.due < today }
@@ -984,7 +1013,7 @@ private fun WeekList(
                         dayAll.take(3).forEachIndexed { i, t ->
                             if (i > 0) Box(thinDivider())
                             CardTaskLine(t, today, DateTag.NONE, false, true,
-                                multiSelect, t.id in selectedIds, cb)
+                                multiSelect, t.id in selectedIds, cb, showKids = true, selectedIds = selectedIds)
                         }
                         if (dayAll.size > 3) {
                             Text("还有 ${dayAll.size - 3} 项 · 点开查看", color = AccentIndigo,
@@ -1049,7 +1078,7 @@ private fun YearWaterfall(
                                 list.take(2).forEachIndexed { i, t ->
                                     if (i > 0) Box(thinDivider())
                                     CardTaskLine(t, today, DateTag.SHORT_RED, false, true,
-                                        multiSelect, t.id in selectedIds, cb)
+                                        multiSelect, t.id in selectedIds, cb, showKids = true, selectedIds = selectedIds)
                                 }
                                 if (list.size > 2) {
                                     Text("还有 ${list.size - 2} 项 · 点月份查看", color = InkMuted,
@@ -1194,6 +1223,8 @@ fun CardViewContent(
     categories: List<CategoryDef>,
     categoryOn: Boolean,
     tab: String,
+    /** 底栏按钮点击计数：变化即重置该页下钻状态（分类筛选 / 计划周月年） */
+    resetTick: Int = 0,
     cb: RowCallbacks,
     scrollState: LazyListState,
     multiSelect: Boolean,
@@ -1205,17 +1236,11 @@ fun CardViewContent(
     onCommitReorder: () -> Unit = {}
 ) {
     ACTIVE_STYLES = stylesOf(categories)
-    CARD_KIDS = allTodos.filter { it.parentId.isNotBlank() }.groupBy { it.parentId }
     // ★不能用 remember{} 无 key 捕获 todos：调用方传的是过滤后的新 List，
     //   启动首帧为空会被永久缓存，导致数据加载后仍显示 0 项（2026-12-30 修复）
     val sorted = sortTodos(todos)
     // 不用 remember：App 跨零点常驻时「今天」必须跟着变，否则计划页会停在昨天
     val today = java.time.LocalDate.now().toString()
-    val hapticView = LocalView.current
-    val keys = listOf("star", "plan", "done")
-    val liveTab by rememberUpdatedState(tab)
-    val liveSelect by rememberUpdatedState(onSelectTab)
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
     // ★卡片视图长按拖拽排序：挂在各页 LazyColumn 上（坐标系才能与 visibleItemsInfo 对齐）
     val draggingId = remember { mutableStateOf<String?>(null) }
     val reorderModifier = Modifier.longPressTodoReorder(
@@ -1225,27 +1250,12 @@ fun CardViewContent(
         onMove = { a, b -> onMoveTodo(a, b) },
         onCommit = { onCommitReorder() }
     )
-    Box(Modifier.fillMaxSize().pointerInput(Unit) {
-        detectHorizontalDragGestures(
-            onHorizontalDrag = { change, dragAmount ->
-                if (!change.isConsumed) swipeAccum += dragAmount
-            },
-            onDragEnd = {
-                val page = (swipeAccum / (size.width * 0.35f)).toInt()
-                if (page != 0) {
-                    val i = keys.indexOf(liveTab).coerceAtLeast(0)
-                    val ni = (i - page).coerceIn(0, keys.lastIndex)
-                    if (ni != i) {
-                        liveSelect(keys[ni])
-                        SafeTap.tap(hapticView)
-                    }
-                }
-                swipeAccum = 0f
-            },
-            onDragCancel = { swipeAccum = 0f }
-        )
-    }) {
-        CompositionLocalProvider(LocalCardReorderModifier provides reorderModifier) {
+    // ★去掉左右滑切页，避免与行内滑动删除/完成误触；切页统一走底栏
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalAllTodos provides allTodos,
+            LocalCardReorderModifier provides reorderModifier
+        ) {
         Column(
             Modifier.fillMaxSize()
                 .statusBarsPadding()
@@ -1253,10 +1263,11 @@ fun CardViewContent(
         ) {
             when (tab) {
                 "plan" -> PlanPage(sorted, today, cb, scrollState, multiSelect, selectedIds,
-                    onAdd, onSelectTab)
+                    onAdd, onSelectTab, resetTick)
                 "done" -> DonePage(sorted, today, cb, scrollState, multiSelect, selectedIds)
                 else -> StarPage(sorted, categoryOn, today, cb, scrollState,
-                    multiSelect, selectedIds, onExitMulti, onAdd = { onAdd(it, null) })
+                    multiSelect, selectedIds, onExitMulti, onAdd = { onAdd(it, null) },
+                    resetTick = resetTick)
             }
         }
         }

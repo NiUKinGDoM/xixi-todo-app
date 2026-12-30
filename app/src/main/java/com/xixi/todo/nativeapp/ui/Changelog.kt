@@ -11,6 +11,16 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.6.6", "2026-12-30",
+            added = listOf(
+                "完成待办时播放礼花喝彩动画（尊重系统减少动效设置）",
+                "勾选完成加删除线划掉动画，不再瞬间生硬变化"),
+            fixed = listOf(
+                "双击底栏按钮回到本按钮页面的最上层（重置分类筛选/计划周月年下钻并回顶），不再强制回默认栏",
+                "去掉左右滑切页，消除与行内左滑删除/右滑完成的误触",
+                "分项任务在星标/计划周月年/已完成/普通列表全部可见，修复分项勾选后完成框不刷新的问题"),
+            optimized = listOf(
+                "分项行直接订阅全量待办状态，勾选与 ↳ 进度实时同步")),
         VersionNote("v1.0.6.5", "2026-12-30",
             optimized = listOf(
                 "添加按钮材质与底栏完全统一：共用双层柔和阴影、vibrancy + blur(4dp) + lens(20dp) 与顶部细高光"),

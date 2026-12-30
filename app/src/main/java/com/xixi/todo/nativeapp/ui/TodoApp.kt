@@ -177,6 +177,8 @@ fun TodoApp(
         }
     }
     var cardTab by remember { mutableStateOf("star") }
+    // 每次点底栏按钮自增，通知卡片视图重置该页下钻状态（分类筛选 / 计划周月年）
+    var cardResetTick by remember { mutableIntStateOf(0) }
     val cardLazyState = androidx.compose.foundation.lazy.rememberLazyListState()
     // ★滚动期间或弹窗打开时冻结极光动画：避免 contentBackdrop 每帧重录导致
     //   顶栏模糊/底栏折射重算，设置页等弹窗内滚动也不再被背景动画拖累。
@@ -447,7 +449,15 @@ fun TodoApp(
         }
     }
 
-    /** 勾选完成 / 重复任务滚到下一次（卡片视图与原界面共用） */
+    // 完成待办时的礼花喝彩触发计数（尊重系统「动画缩放=0」的减少动效设置）
+    var confettiTrigger by remember { mutableStateOf(0L) }
+    fun celebrate() {
+        val scale = android.provider.Settings.Global.getFloat(
+            ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        )
+        if (scale > 0f) confettiTrigger = System.currentTimeMillis()
+    }
+
     /** 勾选/取消待办；大项完成或恢复时联动其分项（与桌面 toggle 一致） */
     fun toggleTodo(todo: Todo) {
         val i = todos.indexOfFirst { it.id == todo.id }
@@ -471,6 +481,7 @@ fun TodoApp(
         } else {
             todos[i] = if (t.done) t.copy(done = false, doneAt = null)
                         else t.copy(done = true, doneAt = System.currentTimeMillis())
+            if (!t.done) celebrate()
         }
         persist()
     }
@@ -792,6 +803,7 @@ fun TodoApp(
                                 categories = categories,
                                 categoryOn = categoryOn,
                                 tab = cardTab,
+                                resetTick = cardResetTick,
                                 cb = cardCallbacks,
                                 scrollState = cardLazyState,
                                 multiSelect = multiSelect,
@@ -805,17 +817,6 @@ fun TodoApp(
                         } else {
                         MainContent(
                             listState = listState,
-                            // ★左右滑动切页：与底栏四段顺序一致
-                            onSwipePage = { delta ->
-                                val keys = listOf("all", "pending", "overdue", "done")
-                                val i = keys.indexOf(filter).coerceAtLeast(0)
-                                // 右滑(delta>0)=回上一页，左滑(delta<0)=进下一页
-                                val ni = (i - delta).coerceIn(0, keys.lastIndex)
-                                if (ni != i) {
-                                    filter = keys[ni]
-                                    SafeTap.tap(hapticView)   // 切页轻震反馈
-                                }
-                            },
                             todos = visible,
                             allTodos = todos,
                             filter = filter,
@@ -914,23 +915,17 @@ fun TodoApp(
                     selected = if (cardViewOn) cardTab else filter,
                     onSelect = { key ->
                         if (cardViewOn) {
-                            if (key == cardTab) {
-                                // 双击当前按钮：不在默认栏 → 先回默认栏「星标」；已在默认栏 → 回顶刷新
-                                if (cardTab != "star") {
-                                    cardTab = "star"
-                                    multiSelect = false; selectedIds = emptySet()
-                                    scope.launch { cardLazyState.scrollToItem(0) }
-                                    AppToast.show("已回到默认栏")
-                                } else {
-                                    refreshData()
-                                    scope.launch { cardLazyState.animateScrollToItem(0) }
-                                    AppToast.show("已回到顶部")
-                                }
-                            } else {
-                                cardTab = key
-                                multiSelect = false; selectedIds = emptySet()
-                                if (cardLazyState.firstVisibleItemIndex > 0 || cardLazyState.firstVisibleItemScrollOffset > 0)
-            scope.launch { cardLazyState.scrollToItem(0) }
+                            // 点底栏按钮＝回到「本按钮页面」的最上层：重置该页下钻状态并回顶，
+                            // 不再强制跳回默认栏「星标」
+                            val sameTab = key == cardTab
+                            cardTab = key
+                            multiSelect = false
+                            selectedIds = emptySet()
+                            cardResetTick++
+                            scope.launch { cardLazyState.animateScrollToItem(0) }
+                            if (sameTab) {
+                                refreshData()
+                                AppToast.show("已回到本页顶部")
                             }
                         } else if (key == filter) {
                             // 双击当前页：回顶 + 重读数据
@@ -967,6 +962,11 @@ fun TodoApp(
                         .navigationBarsPadding()
                         .then(if (addOnLeft) Modifier.padding(start = 64.dp, bottom = 84.dp)
                               else Modifier.padding(end = 64.dp, bottom = 84.dp))
+                )
+                // 完成待办时的礼花喝彩：覆盖在浮层之上，不拦截点击
+                ConfettiOverlay(
+                    trigger = confettiTrigger, dark = isDark,
+                    modifier = Modifier.fillMaxSize().zIndex(10f)
                 )
             }
         }

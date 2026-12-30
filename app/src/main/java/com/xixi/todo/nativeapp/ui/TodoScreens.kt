@@ -135,8 +135,6 @@ fun MainContent(
     onToggleSelect: (String) -> Unit = {},
     onEnterMulti: (String) -> Unit = {},
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
-    /** 左右滑动切页：传 Δ页（-1 上一页 / +1 下一页） */
-    onSwipePage: (Int) -> Unit = {},
     /** 长按拖拽排序：回传当前显示顺序的 id 列表，由 TodoApp 写入 order 并持久化 */
     onReorder: (List<String>) -> Unit = {}
 ) {
@@ -144,14 +142,10 @@ fun MainContent(
     // ★滚动时每条卡片重组都要算一遍"明天"，提到父级算一次传下去。
     //   LocalDate.parse 在软件渲染的模拟器上尤其贵，列表一滚就是几十次重复解析。
     val tomorrow = remember(today) { plusDaysSafe(today, 1) }
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
-    // ★用 rememberUpdatedState 拿最新回调；pointerInput key 必须是稳定 Unit。
-    //   原来把 onSwipePage（内联 lambda，每次重组新实例）当 key，会导致手势中途被取消。
     // ★7 个回调打包成 @Stable 容器一次，避免每行 7 个内联 lambda 导致全量重组
     val cb = remember(onToggle, onPin, onEdit, onDelete, onDetail, onToggleSelect, onEnterMulti) {
         RowCallbacks(onToggle, onPin, onEdit, onDelete, onDetail, onToggleSelect, onEnterMulti)
     }
-    val currentSwipePage by rememberUpdatedState(onSwipePage)
     // ★长按直接拉住排序：不弹任何额外 UI，不进多选
     var draggingId by remember { mutableStateOf<String?>(null) }
     var draggingIndex by remember { mutableIntStateOf(-1) }
@@ -164,21 +158,9 @@ fun MainContent(
     val liveReorder by rememberUpdatedState(onReorder)
     val hapticView = LocalView.current
     val density = LocalDensity.current
-    Box(Modifier.fillMaxSize().pointerInput(Unit) {
-        detectHorizontalDragGestures(
-            onHorizontalDrag = { change, dragAmount ->
-                if (liveDragging != null) return@detectHorizontalDragGestures
-                change.consume()
-                swipeAccum += dragAmount
-            },
-            onDragEnd = {
-                val page = (swipeAccum / (size.width * 0.35f)).toInt()
-                if (page != 0) currentSwipePage(page)
-                swipeAccum = 0f
-            },
-            onDragCancel = { swipeAccum = 0f }
-        )
-    }) {
+    // ★去掉左右滑切页：外层横向手势会与行内左滑删除/右滑完成抢事件导致误触，
+    //   切页统一走底栏点击与长按拖动。
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier.fillMaxSize()
             .statusBarsPadding()
@@ -687,8 +669,7 @@ fun TodoRow(
                     fontSize = if (compact || subtask) 14.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
-                    textDecoration = if (todo.done) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).strikeThrough(todo.done)
                 )
             }
             val meta = listOf(dueText, todo.time, repeatText, todo.note.takeIf { it.isNotBlank() })
