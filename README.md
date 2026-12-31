@@ -25,11 +25,19 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 | 重复任务 | 每天 / 工作日 / 每周 / 每月 / 每年，完成后自动滚到下一次 |
 | 提醒 | 到点弹系统通知；逾期每天一次；超过 6 小时的陈旧提醒不补发 |
 | 通知点击 | 点通知直接打开 App 并回到待办页 |
-| 筛选切页 | 底栏四段：全部 / 未完成 / 已逾期 / 完成；左右滑动也能切 |
-| Liquid 玻璃 | 底栏灵动胶囊、真折射（AGSL RuntimeShader）、手绘图标、深浅色模式 |
-| 震动反馈 | 点击 / 切页 / 完成待办都有轻震；设置里可关 |
+| 筛选切页 | 底栏四段：全部 / 未完成 / 已逾期 / 完成；点击或长按拖动切页，双击当前按钮回本页顶层并回顶 |
+| 卡片视图 | 设置 → 外观开启：星标（分类瀑布流）/ 计划（周·月·年·全部）/ 已完成，底栏同步换三段；双击底栏回本页最上层 |
+| 分类功能 | 8 类预设 + 分类管理（新增/重命名/改色/删除），分类定义独立云端同步；快速语法 `#分类` |
+| 分项（子任务） | 添加弹窗「添加分项」→ 先建总任务再连续加多条；行内大项「分项」入口；时间/优先级/分类跟随大项，全视图可见可直接勾选 |
+| 完成与喝彩 | 勾选完成标题 260ms 划掉动画 + 礼花喝彩（大项 120 片三处齐发、分项 48 片轻量），尊重系统减少动效 |
+| 粒子消散 | 删除半透明红粒子从右往左、完成半透明绿粒子从左往右；沿用 FadeOutParticle 运动，设置可关，低端机自动降级 |
+| 删除撤销 | 删除后 5 秒内撤销条一键恢复原位置与状态（优先级/分类/置顶/分项不丢）；取消完成 260ms 淡入恢复 |
+| Liquid 玻璃 | 底栏灵动胶囊、真折射（AGSL RuntimeShader）、手绘图标、深浅色模式；添加钮与底栏并排同高，按拇指习惯自动左右换边或手动锁定 |
+| 手势 | 行内左滑删除 / 右滑完成 / 长按拖拽排序；长按多选批量删除与完成；已去掉左右滑切页避免误触 |
+| 震动反馈 | 点击 / 切页 / 长按 / 完成待办都有轻震；设置里可关 |
+| 快捷入口 | 桌面长按新建待办、月历公历与农历节日 |
 | 数据备份 | 导出 JSON 到文件 / 从文件恢复，覆盖前自动备份 |
-| WebDAV 云同步 | 坚果云等标准 WebDAV，手动上传/下载 + 自动同步（谁新用谁） |
+| WebDAV 云同步 | 坚果云等标准 WebDAV，手动上传/下载 + 自动同步（谁新用谁），待办与分类各自独立时间戳 |
 | 应用内更新 | 启动自动检查、多节点串行、断点续传、签名校验、自动拉起安装器 |
 | 更新日志 | 内置从第一版起的完整说明，折叠展示，不依赖网络 |
 
@@ -75,6 +83,10 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 
 构建前先 `export JAVA_HOME='D:\AndroidDev\jdk-21.0.12+8'`，否则 Gradle 找不到 java。
 
+依赖仓库含 JitPack（`settings.gradle.kts`）：粒子消散用
+`com.github.hoomanmmd.FadeOutParticle:core:2.0.6` 与 `:compose:2.0.6`（显式引入 core，因 compose 对 core 是 runtime scope）；
+与 Miuix / backdrop 无冲突，minSdk 27 已按既有做法在 Manifest 里 `tools:overrideLibrary`。
+
 ```bash
 "/d/AndroidDev/gradle-9.6.0/bin/gradle.bat" assembleDebug
 ```
@@ -88,7 +100,7 @@ Debug 包用固定 debug 签名，签名指纹锚在
 ## 测试
 
 ```bash
-python tools/check_liquid.py   # Liquid 玻璃静态检查（80 项）
+python tools/check_liquid.py   # Liquid 玻璃与粒子消散静态检查（82 项）
 python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
@@ -98,22 +110,34 @@ python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 
 ```
 app/src/main/java/com/xixi/todo/nativeapp/
-├── MainActivity.kt              # 入口、主题、通知权限
+├── MainActivity.kt              # 入口、主题、通知权限、SafeTap 注入
 ├── data/
-│   ├── TodoStore.kt             # 待办持久化（与桌面版同格式）
-│   ├── TodoSync.kt              # WebDAV 同步
-│   ├── ReminderScheduler.kt     # 提醒排程 + 通知
+│   ├── TodoStore.kt             # 待办持久化（与桌面版同格式，parentId 分项互通）
+│   ├── Categories.kt            # 分类定义与预设色板
+│   ├── TodoSync.kt              # WebDAV 同步（待办 + 分类独立时间戳）
+│   ├── ReminderScheduler.kt     # 提醒排程 + 通知 + 晨报
+│   ├── QuickInput.kt            # 快速语法 #分类
+│   ├── Festivals.kt             # 月历公历/农历节日
 │   ├── UpdateChecker.kt         # 版本检查（多节点串行）
 │   ├── ApkDownloader.kt         # 下载状态机 + 校验 + 安装
 │   ├── IntegrityPin.kt          # 签名指纹锚点
 │   └── Net.kt                   # 网络可用性
 └── ui/
-    ├── TodoApp.kt                # 主界面、更新流程
-    ├── TodoScreens.kt            # 列表（轻量绘制，滚动优化）
-    ├── TodoChrome.kt             # 顶栏 / Liquid 底栏胶囊
-    ├── TodoDialogs.kt            # 设置 / 更新 / 更新日志弹窗
+    ├── TodoApp.kt                # 主界面、删除/完成收口、更新流程
+    ├── TodoScreens.kt            # 普通列表、SwipeActionBox 手势、勾选框
+    ├── CardView.kt               # 卡片视图（星标/计划周月年/已完成）
+    ├── TodoChrome.kt             # 顶栏与进度
+    ├── TodoDialogs.kt            # 设置 / 添加与分项弹窗 / 更新日志
+    ├── TodoPickers.kt            # 玻璃选项与日期选择器
+    ├── GlassWidgets.kt / GlassOverlay.kt / GlassOverlayBody.kt  # 玻璃弹窗体系
+    ├── HandBias.kt               # 拇指热区惯用手判定
+    ├── StrikeThrough.kt          # 划掉动画
+    ├── ConfettiOverlay.kt        # 完成喝彩礼花
+    ├── VanishCoordinator.kt      # 粒子消散调度与撤销/恢复
+    ├── TintedFadeOutParticle.kt  # FadeOutParticle 原运动 + 红/绿着色与方向
+    ├── SafeTap.kt                # 点击兜底与震动统一入口
     ├── Changelog.kt              # 内置完整更新日志
-    └── liquid/                   # Liquid Glass 实现
+    └── liquid/                   # Liquid Glass / Miuix 底栏实现
 ```
 
 ## 更新日志
@@ -282,9 +306,12 @@ app/src/main/java/com/xixi/todo/nativeapp/
 更早版本见 [Releases](https://github.com/NiUKinGDoM/xixi-todo-app/releases)；
 App 内「设置 → 更新日志」有从第一版起的完整折叠版历史。
 
-## 底栏液态玻璃实现与移植经验（v1.0.5.7 定型）
+## 底栏液态玻璃实现与移植经验（v1.0.5.7 定型，v1.0.6.3 起并排换边）
 
-供移植到其他 Compose 项目复用。以下参数与源码**完全一致**，是本版用户确认定型的视觉与交互。
+供移植到其他 Compose 项目复用。底栏 7 条材质/手势规格自 v1.0.5.7 定型后未变；v1.0.6.3 起
+添加钮由「悬在底栏上方」改为「与底栏并排同一排、同高 62dp 齐平」，底栏缩窄 70dp 让位，
+两者仍是独立玻璃体；设置 → 外观可按拇指热区自动左右换边或手动锁定，换边弹簧
+`spring(0.72f, 320f)`、绘制期插值零重组。以下参数与源码**完全一致**。
 
 ### 文件与依赖
 - 依赖 `top.yukonga.miuix.kmp:miuix-blur` / `miuix-material` 0.9.5-rc06；`minSdk 24` 配 `tools:overrideLibrary="top.yukonga.miuix.kmp.blur"`（API<33 自动降级半透明纯色）。
@@ -301,6 +328,7 @@ App 内「设置 → 更新日志」有从第一版起的完整折叠版历史�
 | 透镜采样 | `combinedBackdrop(backdrop, tabsBackdrop)`；平时浅色半透明填充 `0.26`(亮)/`0.12`(暗) 随 `1-progress` 淡出 |
 | 长按透镜 | `pressedScale = 78f/56f`（1.39 倍）；`lens(11.2×progress, 14×progress, depthEffect=true, chromaticAberration=0.5×progress)`；`endShade=0.045` + `innerShadow(8dp)` |
 | 速度形变 | `scaleX /= 1 - clamp(velocity*0.75, -0.2, 0.2)`，`scaleY *= 1 - clamp(velocity*0.25, -0.2, 0.2)` |
+| 添加钮（v1.0.6.3 起） | 与底栏并排同高 `62.dp` 独立玻璃圆，`addGap = 8.dp`，底栏宽 `maxWidth - 62dp - 8dp`；与底栏同源材质（双层柔和阴影 + `vibrancy(); blur(4dp); lens(20dp, 20dp)` + 细高光）；换边 `spring(0.72f, 320f)`，绘制期插值零重组；镜像折射层必须 `.width(barWidth)` 与底栏同宽，弹窗打开时添加钮保持可见 |
 
 ### 手势与震动（本版修复点）
 - `DampedDragAnimation.modifier` 用 `pointerInput(this)` 而非 `pointerInput(Unit)`；回调读 `tabWidthPx/totalWidthPx/currentIndex/keys` 走 `rememberUpdatedState`，`LaunchedEffect(idx, keys)` 同步胶囊位置。否则 4 格切 3 格时手势仍绑旧实例（旧 `valueRange`/格宽）⇒ 卡片视图底栏失效。
