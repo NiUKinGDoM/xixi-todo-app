@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.RemoteViews
 import com.xixi.todo.nativeapp.MainActivity
 import com.xixi.todo.nativeapp.R
+import com.xixi.todo.nativeapp.data.Categories
 import com.xixi.todo.nativeapp.data.Prefs
 import com.xixi.todo.nativeapp.data.Todo
 import com.xixi.todo.nativeapp.data.TodoStore
@@ -38,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class TodoWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, appWidgetIds: IntArray) {
-        WidgetUpdater.refreshAll(ctx)
+        WidgetUpdater.refreshAll(ctx, onlyIds = appWidgetIds)
         WidgetUpdater.syncAndRefresh(ctx)
     }
 
@@ -46,7 +47,15 @@ class TodoWidgetProvider : AppWidgetProvider() {
         super.onReceive(ctx, intent)
         if (intent.action == WidgetUpdater.ACTION_TOGGLE) {
             val id = intent.getStringExtra(WidgetUpdater.EXTRA_ID) ?: return
-            WidgetUpdater.strikeThenComplete(ctx, id)
+            // 已完成列表点条目直接恢复未完成；未完成条目仍走「横线划过 → 提交」动效
+            val cur = TodoStore.load(ctx).firstOrNull { it.id == id }
+            if (cur?.done == true) {
+                WidgetUpdater.toggle(ctx, id)
+                WidgetUpdater.refreshAll(ctx)
+                WidgetUpdater.syncAndRefresh(ctx)
+            } else {
+                WidgetUpdater.strikeThenComplete(ctx, id)
+            }
         }
     }
 }
@@ -62,14 +71,26 @@ object WidgetUpdater {
     const val ACTION_NEW = "com.xixi.todo.nativeapp.action.NEW_TODO"
     const val EXTRA_ID = "todo_id"
 
-    private const val STRIKE_FLAGS = 0x11   // Paint.STRIKE_THRU_TEXT_FLAG(0x10) | ANTIALIAS_FLAG(0x1)
+    const val STRIKE_FLAGS = 0x11   // Paint.STRIKE_THRU_TEXT_FLAG(0x10) | ANTIALIAS_FLAG(0x1)
     private const val PLAIN_FLAGS = 0x1
-    private val ROW_IDS = intArrayOf(R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4)
-    private val CARD_IDS = intArrayOf(R.id.card0, R.id.card1, R.id.card2, R.id.card3, R.id.card4)
-    private val CB_IDS = intArrayOf(R.id.cb0, R.id.cb1, R.id.cb2, R.id.cb3, R.id.cb4)
-    private val TITLE_IDS = intArrayOf(R.id.title0, R.id.title1, R.id.title2, R.id.title3, R.id.title4)
-    private val DOT_IDS = intArrayOf(R.id.dot0, R.id.dot1, R.id.dot2, R.id.dot3, R.id.dot4)
-    private val DUE_IDS = intArrayOf(R.id.due0, R.id.due1, R.id.due2, R.id.due3, R.id.due4)
+    private val ROW_IDS = intArrayOf(
+        R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4,
+        R.id.row5, R.id.row6, R.id.row7, R.id.row8, R.id.row9)
+    private val CARD_IDS = intArrayOf(
+        R.id.card0, R.id.card1, R.id.card2, R.id.card3, R.id.card4,
+        R.id.card5, R.id.card6, R.id.card7, R.id.card8, R.id.card9)
+    private val CB_IDS = intArrayOf(
+        R.id.cb0, R.id.cb1, R.id.cb2, R.id.cb3, R.id.cb4,
+        R.id.cb5, R.id.cb6, R.id.cb7, R.id.cb8, R.id.cb9)
+    private val TITLE_IDS = intArrayOf(
+        R.id.title0, R.id.title1, R.id.title2, R.id.title3, R.id.title4,
+        R.id.title5, R.id.title6, R.id.title7, R.id.title8, R.id.title9)
+    private val DOT_IDS = intArrayOf(
+        R.id.dot0, R.id.dot1, R.id.dot2, R.id.dot3, R.id.dot4,
+        R.id.dot5, R.id.dot6, R.id.dot7, R.id.dot8, R.id.dot9)
+    private val DUE_IDS = intArrayOf(
+        R.id.due0, R.id.due1, R.id.due2, R.id.due3, R.id.due4,
+        R.id.due5, R.id.due6, R.id.due7, R.id.due8, R.id.due9)
     private val ALPHA_STEPS = intArrayOf(20, 40, 60, 80, 100)
     // 静态引用五档透明度，确保 R8 资源压缩不会删掉任何一档（不用 getIdentifier 反射）
     private val BG_CLASSIC_L = intArrayOf(
@@ -97,17 +118,22 @@ object WidgetUpdater {
     private fun component(ctx: Context) = ComponentName(ctx, TodoWidgetProvider::class.java)
 
     /** 刷新桌面上所有本 App 的小部件实例；设置切换样式/分类/透明度/显示项后也调这里。 */
-    fun refreshAll(ctx: Context, strikeId: String? = null, faded: Boolean = false) {
+    fun refreshAll(ctx: Context, strikeId: String? = null, faded: Boolean = false,
+                   onlyIds: IntArray? = null) {
         try {
             val mgr = AppWidgetManager.getInstance(ctx) ?: return
-            val ids = mgr.getAppWidgetIds(component(ctx))
+            val ids = onlyIds ?: mgr.getAppWidgetIds(component(ctx))
             if (ids.isEmpty()) return
             val style = Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic").let {
                 if (it == "card") "card" else "classic"
             }
             val dark = isDark(ctx)
             val views = build(ctx, style, dark, strikeId, faded)
-            ids.forEach { mgr.updateAppWidget(it, views) }
+            ids.forEach {
+                mgr.updateAppWidget(it, views)
+                mgr.notifyAppWidgetViewDataChanged(it, R.id.done_list)
+            }
+            Log.i("TodoWidget", "refreshed ids=${ids.size} style=$style dark=$dark")
         } catch (t: Throwable) {
             Log.w("TodoWidget", "刷新小部件失败", t)
         }
@@ -199,7 +225,7 @@ object WidgetUpdater {
         }
     }
 
-    private fun isDark(ctx: Context): Boolean {
+    fun isDark(ctx: Context): Boolean {
         val sysDark = (ctx.resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -212,7 +238,9 @@ object WidgetUpdater {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             if (id != null) putExtra(EXTRA_ID, id)
         }
-        return PendingIntent.getActivity(ctx, 701, i,
+        // ★按 todo id 区分 requestCode：固定 701 会让不同条目的 FLAG_UPDATE_CURRENT 互相覆盖，
+        //   导致点任意条目都打开最后一条的详情
+        return PendingIntent.getActivity(ctx, id?.hashCode() ?: 701, i,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -235,6 +263,16 @@ object WidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
+    /** 已完成 ListView 的 PendingIntent 模板（集合视图必须由模板 + fillInIntent 传 todo_id） */
+    private fun toggleTemplatePi(ctx: Context): PendingIntent {
+        val i = Intent(ctx, TodoWidgetProvider::class.java).apply {
+            action = ACTION_TOGGLE
+            `package` = ctx.packageName
+        }
+        return PendingIntent.getBroadcast(ctx, 888, i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+    }
+
     /** 动画过渡期禁用该行点击，防止连点重复提交。 */
     private fun noopPi(ctx: Context): PendingIntent {
         val i = Intent(ctx, TodoWidgetProvider::class.java).apply {
@@ -245,7 +283,7 @@ object WidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun alphaStep(ctx: Context): Int = when (Prefs.getInt(ctx, Prefs.KEY_WIDGET_ALPHA, 100)) {
+    fun alphaStep(ctx: Context): Int = when (Prefs.getInt(ctx, Prefs.KEY_WIDGET_ALPHA, 100)) {
         in Int.MIN_VALUE..20 -> 20
         in 21..40 -> 40
         in 41..60 -> 60
@@ -265,7 +303,7 @@ object WidgetUpdater {
         }
     }
 
-    private fun innerBg(dark: Boolean, pct: Int): Int =
+    fun innerBg(dark: Boolean, pct: Int): Int =
         (if (dark) BG_INNER_D else BG_INNER_L)[alphaIndex(pct)]
 
     private fun build(
@@ -277,7 +315,12 @@ object WidgetUpdater {
         val showDue = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_DUE, true)
         val showPriority = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PRIORITY, true)
         val showProgress = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PROGRESS, true)
-        val category = Prefs.getString(ctx, Prefs.KEY_WIDGET_CATEGORY, "").trim()
+        // 分类被删除/改名时自动回退「全部」，避免小部件指向不存在的分类而空白
+        var category = Prefs.getString(ctx, Prefs.KEY_WIDGET_CATEGORY, "").trim()
+        if (category.isNotBlank() && category !in Categories.load(ctx).map { it.name }.toSet()) {
+            category = ""
+            Prefs.setString(ctx, Prefs.KEY_WIDGET_CATEGORY, "")
+        }
 
         val all = TodoStore.load(ctx)
         val roots = all.filter {
@@ -286,26 +329,25 @@ object WidgetUpdater {
         val doneCount = roots.count { it.done }
         val total = roots.size
         val pending = sortTodos(roots.filter { !it.done })
-        val doneRoots = sortTodos(roots.filter { it.done })
-        // 未完成在前、已完成在后；固定留 1 行给最近完成的条目（划线＋勾选），
-        // 保证待办多时已完成的也能在小部件里看到；分项紧跟所属大项缩进显示
+        // 未完成在上（4 行）、完成进度之下放最近已完成（2 行），把下半部空白填起来；
+        // 分项紧跟所属大项缩进显示
         fun appendTree(list: List<Todo>, target: MutableList<Pair<Todo, Boolean>>) {
             for (p in list) {
                 target.add(p to false)
                 val kids = all.filter { it.parentId == p.id }
                     .sortedWith(compareBy<Todo> { it.done }
                         .thenBy { it.order ?: Int.MAX_VALUE }.thenBy { it.createdAt })
-                for (k in kids) target.add(k to true)
+                // 每个大项最多展开 2 条分项，避免一个多分项大项把整屏占满、其它大项看不到
+                for (k in kids.take(2)) target.add(k to true)
             }
         }
         val pendingRows = mutableListOf<Pair<Todo, Boolean>>()
         appendTree(pending, pendingRows)
-        val doneRows = mutableListOf<Pair<Todo, Boolean>>()
-        appendTree(doneRoots.sortedByDescending { it.doneAt ?: 0L }, doneRows)
-        val rows = mutableListOf<Pair<Todo, Boolean>>()
-        val doneQuota = if (doneRows.isNotEmpty()) 1 else 0
-        rows.addAll(pendingRows.take(ROW_IDS.size - doneQuota))
-        rows.addAll(doneRows.take(ROW_IDS.size - rows.size))
+        // 未完成条数可自选（最多 10 条）；已完成区由 TodoWidgetService 提供可滑动列表
+        val pendingLimit = Prefs.getInt(ctx, Prefs.KEY_WIDGET_PENDING_LINES, 5)
+            .coerceIn(0, ROW_IDS.size)
+        val doneLimit = Prefs.getInt(ctx, Prefs.KEY_WIDGET_DONE_LINES, 5).coerceIn(0, 10)
+        val rows = pendingRows.take(pendingLimit)
         val today = LocalDate.now()
         val todayStr = today.toString()
         val overdue = pending.count { it.due.isNotBlank() && it.due < todayStr }
@@ -324,9 +366,12 @@ object WidgetUpdater {
         views.setTextColor(R.id.widget_sub, muted)
         views.setTextColor(R.id.widget_done, muted)
         views.setTextColor(R.id.widget_new, accent)
-        views.setViewVisibility(R.id.widget_progress, if (showProgress) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_progress, if (showProgress && !dark) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_progress_dark, if (showProgress && dark) View.VISIBLE else View.GONE)
         views.setProgressBar(R.id.widget_progress, progress, 100, false)
+        views.setProgressBar(R.id.widget_progress_dark, progress, 100, false)
         views.setInt(R.id.widget_progress, "setBackgroundResource", android.R.color.transparent)
+        views.setInt(R.id.widget_progress_dark, "setBackgroundResource", android.R.color.transparent)
         views.setOnClickPendingIntent(R.id.widget_new, newPi(ctx))
 
         val containerIds = if (style == "card") CARD_IDS else ROW_IDS
@@ -341,7 +386,7 @@ object WidgetUpdater {
                 views.setTextViewText(R.id.widget_title, "未完成")
                 views.setTextViewText(R.id.widget_sub,
                     (if (category.isNotBlank()) "$category · " else "") +
-                        "$total 项" + (if (overdue > 0) " · $overdue 逾期" else ""))
+                        "${pending.size} 项" + (if (overdue > 0) " · $overdue 逾期" else ""))
                 views.setTextViewText(R.id.widget_done, "$doneCount / $total 完成")
                 for (i in containerIds.indices) {
                     views.setInt(containerIds[i], "setBackgroundResource", innerRes)
@@ -356,7 +401,7 @@ object WidgetUpdater {
                 views.setTextViewText(R.id.widget_title, appTitle)
                 views.setTextViewText(R.id.widget_sub,
                     (if (category.isNotBlank()) "$category · " else "${fmt.format(java.util.Date())} · ") +
-                        "${rows.size} 项")
+                        "${pendingRows.size} 项")
                 views.setTextViewText(R.id.widget_done, "已完成 $doneCount / $total")
             }
         }
@@ -415,6 +460,10 @@ object WidgetUpdater {
                 views.setViewVisibility(rowId, View.GONE)
             }
         }
+        // 完成进度下方：已完成区用 ListView + RemoteViewsService，支持上下滑动浏览任意条数
+        views.setViewVisibility(R.id.done_list, if (doneLimit > 0) View.VISIBLE else View.GONE)
+        views.setRemoteAdapter(R.id.done_list, Intent(ctx, TodoWidgetService::class.java))
+        views.setPendingIntentTemplate(R.id.done_list, toggleTemplatePi(ctx))
         if (rows.isEmpty()) {
             views.setViewVisibility(containerIds[0], View.VISIBLE)
             views.setTextViewText(TITLE_IDS[0], "这里还没有待办")

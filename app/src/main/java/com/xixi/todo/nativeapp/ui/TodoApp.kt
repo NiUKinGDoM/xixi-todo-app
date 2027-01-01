@@ -225,6 +225,8 @@ fun TodoApp(
             todos.clear(); todos.addAll(fresh)
             // 清掉已不存在的选中项，避免多选计数出现幽灵 id
             selectedIds = selectedIds.intersect(freshIds)
+            // 小部件外部改了数据时，正在显示的详情弹窗同步刷新，避免拿旧对象编辑覆盖新状态
+            detailTodo = detailTodo?.let { old -> fresh.firstOrNull { it.id == old.id } }
             categories = Categories.load(ctx)
         }
     }

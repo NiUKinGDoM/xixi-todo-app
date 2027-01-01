@@ -38,6 +38,12 @@
                 android:resource="@xml/todo_widget_info" />
         </receiver>
 
+        <!-- 桌面小部件已完成区可滑动列表（RemoteViewsService 需 BIND_REMOTEVIEWS 权限） -->
+        <service
+            android:name=".ui.TodoWidgetService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+
         <receiver
             android:name=".data.BootReceiver"
             android:exported="false">

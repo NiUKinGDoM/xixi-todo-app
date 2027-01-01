@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.7.1**（versionCode 78）
-- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=78 → `1.0.7.1`）
+- 当前版本：**v1.0.7.2**（versionCode 79）
+- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=79 → `1.0.7.2`）
 
 ## 下载与安装
 
@@ -36,7 +36,7 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 | 手势 | 行内左滑删除 / 右滑完成 / 长按拖拽排序；长按多选批量删除与完成；已去掉左右滑切页避免误触 |
 | 震动反馈 | 点击 / 切页 / 长按 / 完成待办都有轻震；设置里可关 |
 | 快捷入口 | 桌面小部件（经典清单默认 / 卡片玻璃，设置里弹窗选择）、桌面长按新建待办、月历公历与农历节日 |
-| 桌面小部件 | 默认 4×2 可拉伸；设置 → 桌面小部件可弹窗选样式、展示分类、背景透明度（20%~100%）、截止时间 / 重要度 / 进度开关；显示未完成与最近已完成（划线＋勾选）、分项缩进显示「↳」且不单独占日期/重要度；点方框先「横线划过 → 变灰」再提交完成（可点已完成项取消完成），点条目打开 App 定位该条、点「＋」新建；标题与 App 顶栏自定义标题一致；直读双端共用 `todos.json`，即时刷新并联动 WebDAV |
+| 桌面小部件 | 默认 4×2 可拉伸；设置 → 桌面小部件可弹窗选样式、展示分类、背景透明度（20%~100%）、截止时间 / 重要度 / 进度开关、未完成条数（3/5/10）与已完成条数（0/5/10）；未完成在上、完成进度居中、已完成在下且**可上下滑动**（RemoteViewsService，点条目直接恢复未完成）；分项缩进显示「↳」且不单独占日期/重要度；点方框先「横线划过 → 变灰」再提交完成，点条目打开 App 定位该条、点「＋」新建；标题与 App 顶栏自定义标题一致；直读双端共用 `todos.json`，即时刷新并联动 WebDAV |
 | 数据备份 | 导出 JSON 到文件 / 从文件恢复，覆盖前自动备份 |
 | WebDAV 云同步 | 坚果云等标准 WebDAV，手动上传/下载 + 自动同步（谁新用谁），20 秒轻量轮询只拉 meta、双端同时修改暂停覆盖并弹窗确认，严格 TLS 校验 |
 | 应用内更新 | 启动自动检查、多节点串行、断点续传、签名校验、自动拉起安装器 |
@@ -103,7 +103,7 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 ## 测试
 
 ```bash
-python tools/check_liquid.py   # Liquid 玻璃、粒子消散与桌面小部件静态检查（86 项）
+python tools/check_liquid.py   # Liquid 玻璃、粒子消散与桌面小部件静态检查（88 项）
 python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
@@ -127,7 +127,8 @@ app/src/main/java/com/xixi/todo/nativeapp/
 │   └── Net.kt                   # 网络可用性
 └── ui/
     ├── TodoApp.kt                # 主界面、删除/完成收口、更新流程
-    ├── TodoWidget.kt             # 桌面小部件（两套样式、分类/透明度/显示项、分项与已完成、划掉动效、WebDAV 联动）
+    ├── TodoWidget.kt             # 桌面小部件（两套样式、分类/透明度/显示项、分项与划掉动效、WebDAV 联动）
+    ├── TodoWidgetService.kt      # 已完成区可滑动列表（RemoteViewsService / RemoteViewsFactory）
     ├── TodoScreens.kt            # 普通列表、SwipeActionBox 手势、勾选框
     ├── CardView.kt               # 卡片视图（星标/计划周月年/已完成）
     ├── TodoChrome.kt             # 顶栏与进度
@@ -143,12 +144,19 @@ app/src/main/java/com/xixi/todo/nativeapp/
     ├── Changelog.kt              # 内置完整更新日志
     └── liquid/                   # Liquid Glass / Miuix 底栏实现
 app/src/main/res/
-├── layout/widget_classic.xml / widget_card.xml  # 小部件两套样式（各 5 行）
+├── layout/widget_classic.xml / widget_card.xml  # 小部件两套样式（未完成 10 行 + 已完成 ListView）
+├── layout/widget_done_item_classic.xml / widget_done_item_card.xml  # 已完成滑动列表条目
 ├── xml/todo_widget_info.xml      # 桌面小部件配置（默认 4×2，可缩放）
 └── drawable/widget_*.xml         # 五档透明度圆角底、方框、优先级点、进度条
 ```
 
 ## 更新日志
+
+### v1.0.7.2
+- **新增**：小部件未完成 / 已完成显示条数均可自选（未完成 3/5/10 条，已完成 0/5/10 条）
+- **新增**：已完成区改为可上下滑动的列表（RemoteViewsService），任意条数都能滑到，点条目直接恢复未完成
+- **修复**：点不同小部件条目都打开同一条详情（PendingIntent 按 id 区分 requestCode）；分类被删除/改名后小部件空白；小部件外部改数据时详情弹窗显示旧状态；深色模式进度条配色
+- **优化**：未完成在上、完成进度居中、已完成在下填充满下半部，消除进度下方大空白；设置页七个分区统一点标题展开/收起；每个大项最多展开 2 条分项；onUpdate 只刷新传入实例
 
 ### v1.0.7.1
 - **新增**：小部件可选展示分类、背景透明度（20%~100%）、截止时间 / 重要度 / 进度条开关

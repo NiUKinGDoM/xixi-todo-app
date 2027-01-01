@@ -49,6 +49,8 @@ object Prefs {
     const val KEY_WIDGET_SHOW_DUE = "widget_show_due"          // 显示截止时间（默认开）
     const val KEY_WIDGET_SHOW_PRIORITY = "widget_show_priority" // 显示重要度（默认开）
     const val KEY_WIDGET_SHOW_PROGRESS = "widget_show_progress" // 显示进度条（默认开）
+    const val KEY_WIDGET_PENDING_LINES = "widget_pending_lines" // 未完成区显示条数：3 / 5 / 10（默认 5）
+    const val KEY_WIDGET_DONE_LINES = "widget_done_lines"      // 已完成区显示条数：0 / 5 / 10（默认 5）
 
     // ★2026-11-05 同步状态（对齐 web 的 showSyncStatusModal）：
     //   上次同步时间 / 结果 / 做了什么。写这三条是为了让「同步状态」弹窗有内容可显示 ——

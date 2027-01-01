@@ -737,12 +737,18 @@ fun SettingsDialog(
     }
     var widgetCategory by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_WIDGET_CATEGORY, "")) }
     var widgetAlpha by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_WIDGET_ALPHA, 100)) }
+    var widgetPendingLines by remember {
+        mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_WIDGET_PENDING_LINES, 5))
+    }
+    var widgetDoneLines by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_WIDGET_DONE_LINES, 5)) }
     var widgetShowDue by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_DUE, true)) }
     var widgetShowPriority by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PRIORITY, true)) }
     var widgetShowProgress by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PROGRESS, true)) }
     var showWidgetStylePicker by remember { mutableStateOf(false) }
     var showWidgetCategoryPicker by remember { mutableStateOf(false) }
     var showWidgetAlphaPicker by remember { mutableStateOf(false) }
+    var showWidgetPendingLinesPicker by remember { mutableStateOf(false) }
+    var showWidgetDoneLinesPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     dialogScope(onDismiss) {
@@ -757,30 +763,9 @@ fun SettingsDialog(
             DialogTitle("设置")
             Spacer(Modifier.height(10.dp))
             // ★分组卡片式设置：云同步 / 外观 / 视图 / 提醒 / 数据 / 关于
-            SettingSection("云同步", TodoIcon.ALL, trailing = syncStatus) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .safeClickable(onClickLabel = "展开云同步配置", onClick = { syncExpanded = !syncExpanded })
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("坚果云 WebDAV", color = Ink, fontSize = Type.BODY, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(2.dp))
-                        Text(if (syncFailed) "同步异常，点右侧展开排查"
-                             else if (cfg.configured) "改动自动上传 · 点右侧展开配置"
-                             else "未配置 · 点右侧展开填写",
-                            color = if (syncFailed) com.xixi.todo.nativeapp.ui.theme.DangerRed else InkMuted,
-                            fontSize = Type.TINY)
-                    }
-                    Box(
-                        Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.BUTTON.dp))
-                            .background(AccentIndigo.copy(alpha = 0.12f))
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) { Text(if (syncExpanded) "收起" else "配置",
-                        color = AccentIndigo, fontSize = Type.TINY, fontWeight = FontWeight.Bold) }
-                }
-            if (syncExpanded) {
+            // 与其余分区一致：点标题行直接展开/收起，去掉内层冗余的「配置」行
+            SettingSection("云同步", TodoIcon.ALL, trailing = syncStatus,
+                expanded = syncExpanded, onToggle = { syncExpanded = !syncExpanded }) {
             Spacer(Modifier.height(10.dp))
             Text("服务器地址", color = InkSecondary, fontSize = Type.TINY)
             Spacer(Modifier.height(2.dp))
@@ -991,7 +976,6 @@ fun SettingsDialog(
                     })
                 }
             }
-            }
             } // SettingSection 云同步
             Spacer(Modifier.height(6.dp))
             SettingSection("外观", TodoIcon.SUN, expanded = expAppearance,
@@ -1069,6 +1053,16 @@ fun SettingsDialog(
                     TodoIcon.SUN,
                     badge = "$widgetAlpha%",
                     onClick = { showWidgetAlphaPicker = true })
+                SettingAction("未完成显示条数",
+                    "上方显示未完成与分项，最多 10 条；总数过多会被桌面裁切",
+                    TodoIcon.ALL,
+                    badge = "$widgetPendingLines 条",
+                    onClick = { showWidgetPendingLinesPicker = true })
+                SettingAction("已完成显示条数",
+                    "进度下方显示最近已完成项，最多 10 条",
+                    TodoIcon.DONE,
+                    badge = if (widgetDoneLines == 0) "不显示" else "$widgetDoneLines 条",
+                    onClick = { showWidgetDoneLinesPicker = true })
                 SettingSwitch("显示截止时间", "逾期 / 今天 / 明天 / 具体日期",
                     widgetShowDue, TodoIcon.OVERDUE) {
                     widgetShowDue = !widgetShowDue
@@ -1248,6 +1242,34 @@ fun SettingsDialog(
             onSelect = { idx ->
                 widgetAlpha = alphaOptions[idx]
                 Prefs.setInt(ctx, Prefs.KEY_WIDGET_ALPHA, widgetAlpha)
+                WidgetUpdater.refreshAll(ctx)
+            }
+        )
+    }
+    if (showWidgetPendingLinesPicker) {
+        val pendingOptions = listOf(3, 5, 10)
+        GlassOptionPicker(
+            title = "未完成显示条数",
+            options = pendingOptions.map { "$it 条" },
+            selectedIndex = pendingOptions.indexOf(widgetPendingLines).coerceAtLeast(0),
+            onDismiss = { showWidgetPendingLinesPicker = false },
+            onSelect = { idx ->
+                widgetPendingLines = pendingOptions[idx]
+                Prefs.setInt(ctx, Prefs.KEY_WIDGET_PENDING_LINES, widgetPendingLines)
+                WidgetUpdater.refreshAll(ctx)
+            }
+        )
+    }
+    if (showWidgetDoneLinesPicker) {
+        val doneOptions = listOf(0, 5, 10)
+        GlassOptionPicker(
+            title = "已完成显示条数",
+            options = doneOptions.map { if (it == 0) "不显示" else "$it 条" },
+            selectedIndex = doneOptions.indexOf(widgetDoneLines).coerceAtLeast(0),
+            onDismiss = { showWidgetDoneLinesPicker = false },
+            onSelect = { idx ->
+                widgetDoneLines = doneOptions[idx]
+                Prefs.setInt(ctx, Prefs.KEY_WIDGET_DONE_LINES, widgetDoneLines)
                 WidgetUpdater.refreshAll(ctx)
             }
         )

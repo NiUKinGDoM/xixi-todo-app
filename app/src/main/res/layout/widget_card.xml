@@ -137,6 +137,111 @@
             android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/card5"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/widget_inner_l_100"
+        android:padding="6dp"
+        android:layout_marginTop="5dp">
+        <TextView android:id="@+id/cb5" android:layout_width="16dp" android:layout_height="16dp"
+            android:background="@drawable/widget_cb_off_light" android:gravity="center"
+            android:textSize="10sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/title5" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:maxLines="1"
+            android:ellipsize="end" android:textSize="11.5sp" android:textColor="#000000" />
+        <TextView android:id="@+id/due5" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:textSize="10sp" android:textColor="#8A94A6" />
+        <TextView android:id="@+id/dot5" android:layout_width="6dp" android:layout_height="6dp"
+            android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/card6"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/widget_inner_l_100"
+        android:padding="6dp"
+        android:layout_marginTop="5dp">
+        <TextView android:id="@+id/cb6" android:layout_width="16dp" android:layout_height="16dp"
+            android:background="@drawable/widget_cb_off_light" android:gravity="center"
+            android:textSize="10sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/title6" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:maxLines="1"
+            android:ellipsize="end" android:textSize="11.5sp" android:textColor="#000000" />
+        <TextView android:id="@+id/due6" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:textSize="10sp" android:textColor="#8A94A6" />
+        <TextView android:id="@+id/dot6" android:layout_width="6dp" android:layout_height="6dp"
+            android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/card7"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/widget_inner_l_100"
+        android:padding="6dp"
+        android:layout_marginTop="5dp">
+        <TextView android:id="@+id/cb7" android:layout_width="16dp" android:layout_height="16dp"
+            android:background="@drawable/widget_cb_off_light" android:gravity="center"
+            android:textSize="10sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/title7" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:maxLines="1"
+            android:ellipsize="end" android:textSize="11.5sp" android:textColor="#000000" />
+        <TextView android:id="@+id/due7" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:textSize="10sp" android:textColor="#8A94A6" />
+        <TextView android:id="@+id/dot7" android:layout_width="6dp" android:layout_height="6dp"
+            android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/card8"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/widget_inner_l_100"
+        android:padding="6dp"
+        android:layout_marginTop="5dp">
+        <TextView android:id="@+id/cb8" android:layout_width="16dp" android:layout_height="16dp"
+            android:background="@drawable/widget_cb_off_light" android:gravity="center"
+            android:textSize="10sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/title8" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:maxLines="1"
+            android:ellipsize="end" android:textSize="11.5sp" android:textColor="#000000" />
+        <TextView android:id="@+id/due8" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:textSize="10sp" android:textColor="#8A94A6" />
+        <TextView android:id="@+id/dot8" android:layout_width="6dp" android:layout_height="6dp"
+            android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/card9"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/widget_inner_l_100"
+        android:padding="6dp"
+        android:layout_marginTop="5dp">
+        <TextView android:id="@+id/cb9" android:layout_width="16dp" android:layout_height="16dp"
+            android:background="@drawable/widget_cb_off_light" android:gravity="center"
+            android:textSize="10sp" android:textColor="#FFFFFF" />
+        <TextView android:id="@+id/title9" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginStart="6dp" android:maxLines="1"
+            android:ellipsize="end" android:textSize="11.5sp" android:textColor="#000000" />
+        <TextView android:id="@+id/due9" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:textSize="10sp" android:textColor="#8A94A6" />
+        <TextView android:id="@+id/dot9" android:layout_width="6dp" android:layout_height="6dp"
+            android:layout_marginStart="4dp" android:background="@drawable/widget_dot_low" />
+    </LinearLayout>
+
     <ProgressBar
         android:id="@+id/widget_progress"
         style="?android:attr/progressBarStyleHorizontal"
@@ -145,6 +250,16 @@
         android:layout_marginTop="7dp"
         android:max="100"
         android:progressDrawable="@drawable/widget_progress" />
+
+    <ProgressBar
+        android:id="@+id/widget_progress_dark"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginTop="7dp"
+        android:max="100"
+        android:visibility="gone"
+        android:progressDrawable="@drawable/widget_progress_dark" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -169,4 +284,14 @@
             android:textColor="#312E81"
             android:padding="3dp" />
     </LinearLayout>
+
+    <ListView
+        android:id="@+id/done_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:scrollbars="none"
+        android:fadingEdge="none" />
 </LinearLayout>

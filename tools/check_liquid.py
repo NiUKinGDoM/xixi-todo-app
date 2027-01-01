@@ -303,6 +303,10 @@ check("小部件可选分类、背景透明度、截止时间/重要度/进度",
       and "KEY_WIDGET_SHOW_DUE" in read(UI / "TodoWidget.kt")
       and "KEY_WIDGET_SHOW_PRIORITY" in read(UI / "TodoWidget.kt")
       and "KEY_WIDGET_SHOW_PROGRESS" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_DONE_LINES" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_PENDING_LINES" in read(UI / "TodoWidget.kt")
+      and "showWidgetDoneLinesPicker" in dialogs
+      and "showWidgetPendingLinesPicker" in dialogs
       and len(list((ROOT / "app/src/main/res/drawable").glob("widget_*_100.xml"))) >= 6)
 
 check("小部件点方框横线划过再消失，且 WebDAV 联动、数据变化即时刷新",
@@ -320,6 +324,24 @@ check("小部件显示分项（↳ 缩进、可勾选）与设置分区可折叠
       and "↳ ${" in read(UI / "TodoWidget.kt")
       and "onToggle: (() -> Unit)? = null" in dialogs
       and all(e in dialogs for e in ("expAppearance", "expWidget", "expView", "expRemind", "expData", "expAbout")))
+
+check("小部件未完成在上、完成进度下方已完成区可滑动（ListView + RemoteViewsService）",
+      "class TodoWidgetService" in read(UI / "TodoWidgetService.kt")
+      and "setRemoteAdapter(R.id.done_list" in read(UI / "TodoWidget.kt")
+      and "setPendingIntentTemplate(R.id.done_list" in read(UI / "TodoWidget.kt")
+      and 'android:id="@+id/done_list"' in read(ROOT / "app/src/main/res/layout/widget_classic.xml")
+      and 'android:id="@+id/done_list"' in read(ROOT / "app/src/main/res/layout/widget_card.xml")
+      and "android.permission.BIND_REMOTEVIEWS" in read(
+          ROOT / "app/src/main/AndroidManifest.xml"))
+
+widget_src = read(UI / "TodoWidget.kt")
+check("六项优化：PendingIntent 区分 id、分类失效回退、详情同步、折叠统一、深色进度条、分项限额",
+      "id?.hashCode() ?: 701" in widget_src
+      and "Categories.load(ctx).map" in widget_src
+      and "kids.take(2)" in widget_src
+      and "widget_progress_dark" in widget_src
+      and "detailTodo?.let" in app
+      and "expanded = syncExpanded" in dialogs)
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
