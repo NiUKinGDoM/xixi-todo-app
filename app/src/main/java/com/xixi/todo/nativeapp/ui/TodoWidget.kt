@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -18,6 +20,7 @@ import com.xixi.todo.nativeapp.data.TodoSync
 import com.xixi.todo.nativeapp.data.advanceRepeat
 import com.xixi.todo.nativeapp.ui.theme.ThemePrefs
 import java.time.LocalDate
+import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -25,12 +28,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * 桌面小部件（AppWidget / RemoteViews）—— 与电脑版、手机版共用同一份 todos.json，
  * 所以 WebDAV 同步落地的数据会直接反映到桌面，小部件里勾选也会写回并补推云端。
  *
- * 三套样式（设置 → 外观 → 桌面小部件样式，默认「经典清单」）：
- *   · classic  经典清单：方框 + 标题 + 优先级点 + 进度条 + 新建
- *   · card     卡片玻璃：靛蓝分组底 + 独立任务小卡 + 日期标签
- *   · minimal  极简一行：矮卡摘要 + 进度条 + 新建
+ * 两套样式（设置 → 外观 → 桌面小部件，弹窗选择，默认「经典清单」）：
+ *   · classic  经典清单：方框 + 标题 + 截止时间 + 重要度点 + 进度条 + 新建
+ *   · card     卡片玻璃：靛蓝分组底 + 独立任务小卡 + 截止时间 + 重要度点
  *
- * 交互：点方框直接勾选完成（重复任务按 advanceRepeat 推进，大项联动分项）、
+ * 可配：分类筛选、背景透明度（20%~100%）、截止时间 / 重要度 / 进度条开关。
+ * 点方框直接勾选完成，先播放「横线划过 + 勾选 + 变灰」两段过渡再消失；
  * 点标题打开 App 并定位该条、点「＋」打开新建；数据变化即时刷新。
  */
 class TodoWidgetProvider : AppWidgetProvider() {
@@ -43,9 +46,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
         super.onReceive(ctx, intent)
         if (intent.action == WidgetUpdater.ACTION_TOGGLE) {
             val id = intent.getStringExtra(WidgetUpdater.EXTRA_ID) ?: return
-            WidgetUpdater.toggle(ctx, id)
-            WidgetUpdater.refreshAll(ctx)
-            WidgetUpdater.syncAndRefresh(ctx)
+            WidgetUpdater.strikeThenComplete(ctx, id)
         }
     }
 }
@@ -61,29 +62,72 @@ object WidgetUpdater {
     const val ACTION_NEW = "com.xixi.todo.nativeapp.action.NEW_TODO"
     const val EXTRA_ID = "todo_id"
 
-    private val ROW_IDS = intArrayOf(R.id.row0, R.id.row1, R.id.row2, R.id.row3)
-    private val CARD_IDS = intArrayOf(R.id.card0, R.id.card1, R.id.card2, R.id.card3)
-    private val CB_IDS = intArrayOf(R.id.cb0, R.id.cb1, R.id.cb2, R.id.cb3)
-    private val TITLE_IDS = intArrayOf(R.id.title0, R.id.title1, R.id.title2, R.id.title3)
-    private val DOT_IDS = intArrayOf(R.id.dot0, R.id.dot1, R.id.dot2, R.id.dot3)
-    private val DUE_IDS = intArrayOf(R.id.due0, R.id.due1, R.id.due2, R.id.due3)
+    private const val STRIKE_FLAGS = 0x11   // Paint.STRIKE_THRU_TEXT_FLAG(0x10) | ANTIALIAS_FLAG(0x1)
+    private const val PLAIN_FLAGS = 0x1
+    private val ROW_IDS = intArrayOf(R.id.row0, R.id.row1, R.id.row2, R.id.row3, R.id.row4)
+    private val CARD_IDS = intArrayOf(R.id.card0, R.id.card1, R.id.card2, R.id.card3, R.id.card4)
+    private val CB_IDS = intArrayOf(R.id.cb0, R.id.cb1, R.id.cb2, R.id.cb3, R.id.cb4)
+    private val TITLE_IDS = intArrayOf(R.id.title0, R.id.title1, R.id.title2, R.id.title3, R.id.title4)
+    private val DOT_IDS = intArrayOf(R.id.dot0, R.id.dot1, R.id.dot2, R.id.dot3, R.id.dot4)
+    private val DUE_IDS = intArrayOf(R.id.due0, R.id.due1, R.id.due2, R.id.due3, R.id.due4)
+    private val ALPHA_STEPS = intArrayOf(20, 40, 60, 80, 100)
+    // 静态引用五档透明度，确保 R8 资源压缩不会删掉任何一档（不用 getIdentifier 反射）
+    private val BG_CLASSIC_L = intArrayOf(
+        R.drawable.widget_bg_l_20, R.drawable.widget_bg_l_40, R.drawable.widget_bg_l_60,
+        R.drawable.widget_bg_l_80, R.drawable.widget_bg_l_100)
+    private val BG_CLASSIC_D = intArrayOf(
+        R.drawable.widget_bg_d_20, R.drawable.widget_bg_d_40, R.drawable.widget_bg_d_60,
+        R.drawable.widget_bg_d_80, R.drawable.widget_bg_d_100)
+    private val BG_CARD_L = intArrayOf(
+        R.drawable.widget_card_bg_l_20, R.drawable.widget_card_bg_l_40, R.drawable.widget_card_bg_l_60,
+        R.drawable.widget_card_bg_l_80, R.drawable.widget_card_bg_l_100)
+    private val BG_CARD_D = intArrayOf(
+        R.drawable.widget_card_bg_d_20, R.drawable.widget_card_bg_d_40, R.drawable.widget_card_bg_d_60,
+        R.drawable.widget_card_bg_d_80, R.drawable.widget_card_bg_d_100)
+    private val BG_INNER_L = intArrayOf(
+        R.drawable.widget_inner_l_20, R.drawable.widget_inner_l_40, R.drawable.widget_inner_l_60,
+        R.drawable.widget_inner_l_80, R.drawable.widget_inner_l_100)
+    private val BG_INNER_D = intArrayOf(
+        R.drawable.widget_inner_d_20, R.drawable.widget_inner_d_40, R.drawable.widget_inner_d_60,
+        R.drawable.widget_inner_d_80, R.drawable.widget_inner_d_100)
     private val EXECUTOR = Executors.newSingleThreadExecutor { r -> Thread(r, "todo-widget-sync") }
+    private val strikeHandler = Handler(Looper.getMainLooper())
+    private val animating = Collections.synchronizedSet(HashSet<String>())
 
     private fun component(ctx: Context) = ComponentName(ctx, TodoWidgetProvider::class.java)
 
-    /** 刷新桌面上所有本 App 的小部件实例；设置切换样式后也调这里。 */
-    fun refreshAll(ctx: Context) {
+    /** 刷新桌面上所有本 App 的小部件实例；设置切换样式/分类/透明度/显示项后也调这里。 */
+    fun refreshAll(ctx: Context, strikeId: String? = null, faded: Boolean = false) {
         try {
             val mgr = AppWidgetManager.getInstance(ctx) ?: return
             val ids = mgr.getAppWidgetIds(component(ctx))
             if (ids.isEmpty()) return
-            val style = Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic")
+            val style = Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic").let {
+                if (it == "card") "card" else "classic"
+            }
             val dark = isDark(ctx)
-            val views = build(ctx, style, dark)
+            val views = build(ctx, style, dark, strikeId, faded)
             ids.forEach { mgr.updateAppWidget(it, views) }
         } catch (t: Throwable) {
             Log.w("TodoWidget", "刷新小部件失败", t)
         }
+    }
+
+    /**
+     * 点方框完成：先立即把该行渲染成「横线划过 + 勾选 + 变灰」（150ms），
+     * 再淡化一下（到 320ms），最后提交完成并从列表移除 —— RemoteViews 不支持
+     * 逐帧动画，用两段状态更新实现「划掉 → 消失」的节奏，同时防重复点击。
+     */
+    fun strikeThenComplete(ctx: Context, id: String) {
+        if (!animating.add(id)) return
+        refreshAll(ctx, strikeId = id)
+        strikeHandler.postDelayed({ refreshAll(ctx, strikeId = id, faded = true) }, 150)
+        strikeHandler.postDelayed({
+            animating.remove(id)
+            toggle(ctx, id)
+            refreshAll(ctx)
+            syncAndRefresh(ctx)
+        }, 320)
     }
 
     /**
@@ -191,40 +235,102 @@ object WidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun build(ctx: Context, style: String, dark: Boolean): RemoteViews {
-        val layout = when (style) {
-            "card" -> R.layout.widget_card
-            "minimal" -> R.layout.widget_minimal
-            else -> R.layout.widget_classic
+    /** 动画过渡期禁用该行点击，防止连点重复提交。 */
+    private fun noopPi(ctx: Context): PendingIntent {
+        val i = Intent(ctx, TodoWidgetProvider::class.java).apply {
+            action = "com.xixi.todo.nativeapp.widget.NOOP"
+            `package` = ctx.packageName
         }
+        return PendingIntent.getBroadcast(ctx, 799, i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun alphaStep(ctx: Context): Int = when (Prefs.getInt(ctx, Prefs.KEY_WIDGET_ALPHA, 100)) {
+        in Int.MIN_VALUE..20 -> 20
+        in 21..40 -> 40
+        in 41..60 -> 60
+        in 61..80 -> 80
+        else -> 100
+    }
+
+    private fun alphaIndex(pct: Int): Int = ALPHA_STEPS.indexOf(pct).coerceAtLeast(0)
+
+    private fun rootBg(style: String, dark: Boolean, pct: Int): Int {
+        val i = alphaIndex(pct)
+        return when {
+            style == "card" && dark -> BG_CARD_D[i]
+            style == "card" -> BG_CARD_L[i]
+            dark -> BG_CLASSIC_D[i]
+            else -> BG_CLASSIC_L[i]
+        }
+    }
+
+    private fun innerBg(dark: Boolean, pct: Int): Int =
+        (if (dark) BG_INNER_D else BG_INNER_L)[alphaIndex(pct)]
+
+    private fun build(
+        ctx: Context, style: String, dark: Boolean, strikeId: String?, faded: Boolean
+    ): RemoteViews {
+        val layout = if (style == "card") R.layout.widget_card else R.layout.widget_classic
         val views = RemoteViews(ctx.packageName, layout)
+        val pct = alphaStep(ctx)
+        val showDue = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_DUE, true)
+        val showPriority = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PRIORITY, true)
+        val showProgress = Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PROGRESS, true)
+        val category = Prefs.getString(ctx, Prefs.KEY_WIDGET_CATEGORY, "").trim()
+
         val all = TodoStore.load(ctx)
-        val roots = all.filter { it.parentId.isBlank() }
+        val roots = all.filter {
+            it.parentId.isBlank() && (category.isBlank() || it.category == category)
+        }
         val doneCount = roots.count { it.done }
         val total = roots.size
         val pending = sortTodos(roots.filter { !it.done })
+        val doneRoots = sortTodos(roots.filter { it.done })
+        // 未完成在前、已完成在后；固定留 1 行给最近完成的条目（划线＋勾选），
+        // 保证待办多时已完成的也能在小部件里看到；分项紧跟所属大项缩进显示
+        fun appendTree(list: List<Todo>, target: MutableList<Pair<Todo, Boolean>>) {
+            for (p in list) {
+                target.add(p to false)
+                val kids = all.filter { it.parentId == p.id }
+                    .sortedWith(compareBy<Todo> { it.done }
+                        .thenBy { it.order ?: Int.MAX_VALUE }.thenBy { it.createdAt })
+                for (k in kids) target.add(k to true)
+            }
+        }
+        val pendingRows = mutableListOf<Pair<Todo, Boolean>>()
+        appendTree(pending, pendingRows)
+        val doneRows = mutableListOf<Pair<Todo, Boolean>>()
+        appendTree(doneRoots.sortedByDescending { it.doneAt ?: 0L }, doneRows)
+        val rows = mutableListOf<Pair<Todo, Boolean>>()
+        val doneQuota = if (doneRows.isNotEmpty()) 1 else 0
+        rows.addAll(pendingRows.take(ROW_IDS.size - doneQuota))
+        rows.addAll(doneRows.take(ROW_IDS.size - rows.size))
         val today = LocalDate.now()
         val todayStr = today.toString()
         val overdue = pending.count { it.due.isNotBlank() && it.due < todayStr }
-        val pct = if (total > 0) doneCount * 100 / total else 0
+        val progress = if (total > 0) doneCount * 100 / total else 0
 
         val ink = if (dark) -1 else -0x1000000
         val muted = if (dark) 0xFFB6C2D6.toInt() else 0xFF64748B.toInt()
         val accent = if (dark) 0xFFA5B4FC.toInt() else 0xFF4F46E5.toInt()
         val danger = if (dark) 0xFFF87171.toInt() else 0xFFDC2626.toInt()
+        val strikeColor = if (dark) 0xFFCBD5E1.toInt() else 0xFF475569.toInt()
         val cbOff = if (dark) R.drawable.widget_cb_off_dark else R.drawable.widget_cb_off_light
-        val rootBg = if (style == "card")
-            (if (dark) R.drawable.widget_card_bg_dark else R.drawable.widget_card_bg_light)
-        else (if (dark) R.drawable.widget_bg_dark else R.drawable.widget_bg_light)
-        views.setInt(R.id.widget_root, "setBackgroundResource", rootBg)
+        val cbSubOff = if (dark) R.drawable.widget_cb_sub_dark else R.drawable.widget_cb_sub_light
+
+        views.setInt(R.id.widget_root, "setBackgroundResource", rootBg(style, dark, pct))
         views.setTextColor(R.id.widget_title, ink)
         views.setTextColor(R.id.widget_sub, muted)
         views.setTextColor(R.id.widget_done, muted)
-        views.setTextColor(R.id.widget_new, if (style == "minimal") -1 else accent)
-        views.setProgressBar(R.id.widget_progress, pct, 100, false)
-        // RemoteViews 没有直接换 progressDrawable 的接口，深浅槽色由代码设置 ProgressBar tint 兜底
+        views.setTextColor(R.id.widget_new, accent)
+        views.setViewVisibility(R.id.widget_progress, if (showProgress) View.VISIBLE else View.GONE)
+        views.setProgressBar(R.id.widget_progress, progress, 100, false)
         views.setInt(R.id.widget_progress, "setBackgroundResource", android.R.color.transparent)
         views.setOnClickPendingIntent(R.id.widget_new, newPi(ctx))
+
+        val containerIds = if (style == "card") CARD_IDS else ROW_IDS
+        val innerRes = innerBg(dark, pct)
 
         when (style) {
             "card" -> {
@@ -234,80 +340,89 @@ object WidgetUpdater {
                 views.setTextColor(R.id.widget_new, if (dark) 0xFFC7D2FE.toInt() else 0xFF312E81.toInt())
                 views.setTextViewText(R.id.widget_title, "未完成")
                 views.setTextViewText(R.id.widget_sub,
-                    "$total 项" + (if (overdue > 0) " · $overdue 逾期" else ""))
+                    (if (category.isNotBlank()) "$category · " else "") +
+                        "$total 项" + (if (overdue > 0) " · $overdue 逾期" else ""))
                 views.setTextViewText(R.id.widget_done, "$doneCount / $total 完成")
-                val innerBg = if (dark) R.drawable.widget_inner_dark else R.drawable.widget_inner_light
-                for (i in CARD_IDS.indices) {
-                    val cardId = CARD_IDS[i]
-                    val cbId = CB_IDS[i]
-                    val titleId = TITLE_IDS[i]
-                    val dueId = DUE_IDS[i]
-                    views.setInt(cardId, "setBackgroundResource", innerBg)
-                    views.setTextColor(titleId, ink)
-                    if (i < pending.size) {
-                        val t = pending[i]
-                        views.setViewVisibility(cardId, View.VISIBLE)
-                        views.setTextViewText(titleId, t.title)
-                        views.setTextColor(cbId, if (dark) -1 else -0x1000000)
-                        views.setInt(cbId, "setBackgroundResource", cbOff)
-                        views.setTextViewText(cbId, "")
-                        views.setTextViewText(dueId, dueLabel(t, today))
-                        views.setTextColor(dueId, if (t.due.isNotBlank() && t.due < todayStr) danger else muted)
-                        views.setOnClickPendingIntent(cardId, openPi(ctx, t.id))
-                        views.setOnClickPendingIntent(cbId, togglePi(ctx, t.id))
-                    } else {
-                        views.setViewVisibility(cardId, View.GONE)
-                    }
+                for (i in containerIds.indices) {
+                    views.setInt(containerIds[i], "setBackgroundResource", innerRes)
                 }
-            }
-            "minimal" -> {
-                views.setTextViewText(R.id.widget_title, "未完成 ${pending.size} 项")
-                views.setTextViewText(R.id.widget_sub,
-                    if (pending.isEmpty()) "全部完成，太棒了！"
-                    else pending.take(2).joinToString(" · ") { it.title })
-                views.setTextViewText(R.id.widget_done, "已完成 $doneCount / $total")
-                views.setOnClickPendingIntent(R.id.widget_summary, openPi(ctx))
             }
             else -> {
-                val now = java.util.Date()
                 val fmt = java.text.SimpleDateFormat("M月d日", java.util.Locale.getDefault())
-                views.setTextViewText(R.id.widget_title, ctx.getString(R.string.app_name))
-                views.setTextViewText(R.id.widget_sub, "${fmt.format(now)} · ${pending.size} 项")
+                // 与 App 顶栏完全同一份自定义标题（TodoApp 存在 xixi_todo_prefs/app_title）
+                val appTitle = ctx.getSharedPreferences("xixi_todo_prefs", Context.MODE_PRIVATE)
+                    .getString("app_title", ctx.getString(R.string.app_name))
+                    ?: ctx.getString(R.string.app_name)
+                views.setTextViewText(R.id.widget_title, appTitle)
+                views.setTextViewText(R.id.widget_sub,
+                    (if (category.isNotBlank()) "$category · " else "${fmt.format(java.util.Date())} · ") +
+                        "${rows.size} 项")
                 views.setTextViewText(R.id.widget_done, "已完成 $doneCount / $total")
-                for (i in ROW_IDS.indices) {
-                    val rowId = ROW_IDS[i]
-                    val cbId = CB_IDS[i]
-                    val titleId = TITLE_IDS[i]
-                    val dotId = DOT_IDS[i]
-                    views.setTextColor(titleId, ink)
-                    if (i < pending.size) {
-                        val t = pending[i]
-                        views.setViewVisibility(rowId, View.VISIBLE)
-                        views.setTextViewText(titleId, t.title)
-                        views.setTextColor(cbId, if (dark) -1 else -0x1000000)
-                        views.setInt(cbId, "setBackgroundResource", cbOff)
-                        views.setTextViewText(cbId, "")
-                        views.setViewVisibility(dotId, View.VISIBLE)
-                        views.setInt(dotId, "setBackgroundResource", when (t.priority) {
-                            "high" -> R.drawable.widget_dot_high
-                            "low" -> R.drawable.widget_dot_low
-                            else -> R.drawable.widget_dot_medium
-                        })
-                        views.setOnClickPendingIntent(rowId, openPi(ctx, t.id))
-                        views.setOnClickPendingIntent(cbId, togglePi(ctx, t.id))
-                    } else {
-                        views.setViewVisibility(rowId, View.GONE)
-                    }
-                }
-                if (pending.isEmpty()) {
-                    views.setViewVisibility(R.id.row0, View.VISIBLE)
-                    views.setTextViewText(R.id.title0, "全部完成，太棒了！")
-                    views.setTextColor(R.id.title0, muted)
-                    views.setViewVisibility(R.id.cb0, View.GONE)
-                    views.setViewVisibility(R.id.dot0, View.GONE)
-                    views.setOnClickPendingIntent(R.id.row0, openPi(ctx))
-                }
             }
+        }
+
+        for (i in containerIds.indices) {
+            val rowId = containerIds[i]
+            val cbId = CB_IDS[i]
+            val titleId = TITLE_IDS[i]
+            val dueId = DUE_IDS[i]
+            val dotId = DOT_IDS[i]
+            views.setTextColor(titleId, ink)
+            if (i < rows.size) {
+                val (t, isSub) = rows[i]
+                val striking = t.id == strikeId
+                val isDone = t.done || striking
+                views.setViewVisibility(rowId, View.VISIBLE)
+                views.setTextViewText(titleId, if (isSub) "↳ ${t.title}" else t.title)
+                views.setInt(titleId, "setPaintFlags", if (isDone) STRIKE_FLAGS else PLAIN_FLAGS)
+                views.setTextColor(titleId, when {
+                    striking && faded -> if (dark) 0xFF5A6780.toInt() else 0xFFCBD5E1.toInt()
+                    isDone -> strikeColor
+                    isSub -> muted
+                    else -> ink
+                })
+
+                views.setTextViewText(cbId, if (isDone) "✓" else "")
+                views.setTextColor(cbId, if (dark) -1 else -0x1000000)
+                // 分项明显右缩进 + 更淡的方框描边，和大项一眼区分开
+                val indent = if (isSub) 14f else 0f
+                views.setViewLayoutMargin(cbId, RemoteViews.MARGIN_LEFT, indent,
+                    android.util.TypedValue.COMPLEX_UNIT_DIP)
+                views.setViewLayoutMargin(cbId, RemoteViews.MARGIN_START, indent,
+                    android.util.TypedValue.COMPLEX_UNIT_DIP)
+                views.setInt(cbId, "setBackgroundResource",
+                    if (isDone) R.drawable.widget_cb_on else if (isSub) cbSubOff else cbOff)
+
+                // 分项与已完成项不单独显示截止日期/重要度，元数据跟着未完成大项看
+                views.setViewVisibility(dueId, if (showDue && !isSub && !t.done) View.VISIBLE else View.GONE)
+                views.setTextViewText(dueId, dueLabel(t, today))
+                views.setTextColor(dueId, if (t.due.isNotBlank() && t.due < todayStr) danger else muted)
+                views.setViewVisibility(dotId, if (showPriority && !isSub && !t.done) View.VISIBLE else View.GONE)
+                views.setInt(dotId, "setBackgroundResource", when (t.priority) {
+                    "high" -> R.drawable.widget_dot_high
+                    "low" -> R.drawable.widget_dot_low
+                    else -> R.drawable.widget_dot_medium
+                })
+
+                if (striking) {
+                    views.setOnClickPendingIntent(rowId, noopPi(ctx))
+                    views.setOnClickPendingIntent(cbId, noopPi(ctx))
+                } else {
+                    views.setOnClickPendingIntent(rowId, openPi(ctx, t.id))
+                    views.setOnClickPendingIntent(cbId, togglePi(ctx, t.id))
+                }
+            } else {
+                views.setViewVisibility(rowId, View.GONE)
+            }
+        }
+        if (rows.isEmpty()) {
+            views.setViewVisibility(containerIds[0], View.VISIBLE)
+            views.setTextViewText(TITLE_IDS[0], "这里还没有待办")
+            views.setTextColor(TITLE_IDS[0], muted)
+            views.setViewVisibility(CB_IDS[0], View.GONE)
+            views.setViewVisibility(DUE_IDS[0], View.GONE)
+            views.setViewVisibility(DOT_IDS[0], View.GONE)
+            views.setOnClickPendingIntent(containerIds[0], openPi(ctx))
         }
         return views
     }

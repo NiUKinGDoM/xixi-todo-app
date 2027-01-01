@@ -1147,6 +1147,7 @@ fun TodoApp(
             onSave = { newTitle ->
                 appTitle = newTitle
                 titlePrefs.edit().putString("app_title", newTitle).apply()
+                WidgetUpdater.refreshAll(ctx)
                 showRename = false
                 AppToast.show("标题已更新")
             }

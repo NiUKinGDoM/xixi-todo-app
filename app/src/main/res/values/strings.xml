@@ -3,5 +3,5 @@
     <string name="app_name">xixiの待办</string>
     <string name="shortcut_new_todo_short">新建待办</string>
     <string name="shortcut_new_todo_long">新建一条待办</string>
-    <string name="widget_desc">桌面查看待办、直接勾选完成，支持经典清单 / 卡片玻璃 / 极简一行三种样式</string>
+    <string name="widget_desc">桌面查看待办、直接勾选完成，支持经典清单 / 卡片玻璃两种样式，可选分类与显示内容</string>
 </resources>

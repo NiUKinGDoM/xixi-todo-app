@@ -42,8 +42,13 @@ object Prefs {
     const val KEY_ADD_AUTO_SIDE = "add_auto_side"          // 自动变化位置开关（默认开）
     const val KEY_ADD_LOCK_LEFT = "add_lock_left"          // 锁定侧：false=右侧 / true=左侧
     const val KEY_ADD_SIDE_AUTO = "add_side_auto"          // 自动判定记住的左右："right" | "left"
-    // ★2027-01-01 桌面小部件样式："classic"（经典清单，默认）| "card"（卡片玻璃）| "minimal"（极简一行）
-    const val KEY_WIDGET_STYLE = "widget_style"
+    // ★2027-01-01 桌面小部件配置（设置 → 外观 → 桌面小部件，弹窗选择）
+    const val KEY_WIDGET_STYLE = "widget_style"          // "classic"（经典清单，默认）| "card"（卡片玻璃）
+    const val KEY_WIDGET_CATEGORY = "widget_category"    // "" = 全部，否则为分类名
+    const val KEY_WIDGET_ALPHA = "widget_alpha"          // 背景透明度：20 / 40 / 60 / 80 / 100（%）
+    const val KEY_WIDGET_SHOW_DUE = "widget_show_due"          // 显示截止时间（默认开）
+    const val KEY_WIDGET_SHOW_PRIORITY = "widget_show_priority" // 显示重要度（默认开）
+    const val KEY_WIDGET_SHOW_PROGRESS = "widget_show_progress" // 显示进度条（默认开）
 
     // ★2026-11-05 同步状态（对齐 web 的 showSyncStatusModal）：
     //   上次同步时间 / 结果 / 做了什么。写这三条是为了让「同步状态」弹窗有内容可显示 ——

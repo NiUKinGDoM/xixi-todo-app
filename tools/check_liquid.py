@@ -287,22 +287,39 @@ check("沿用 FadeOutParticle 原运动，删除红/完成绿半透明着色，�
       and "leftToRight" in read(UI / "TintedFadeOutParticle.kt")
       and "Modifier.size(20.dp).clip(RoundedCornerShape(5.dp))" in read(UI / "CardView.kt"))
 
-check("桌面小部件三套样式（默认经典清单）与设置里可切换",
+check("桌面小部件两套样式（默认经典清单）与弹窗选择",
       "class TodoWidgetProvider" in read(UI / "TodoWidget.kt")
       and 'Prefs.KEY_WIDGET_STYLE, "classic"' in read(UI / "TodoWidget.kt")
-      and all((ROOT / "app/src/main/res/layout" / n).exists()
-              for n in ("widget_classic.xml", "widget_card.xml", "widget_minimal.xml"))
+      and (ROOT / "app/src/main/res/layout/widget_classic.xml").exists()
+      and (ROOT / "app/src/main/res/layout/widget_card.xml").exists()
+      and not (ROOT / "app/src/main/res/layout/widget_minimal.xml").exists()
       and (ROOT / "app/src/main/res/xml/todo_widget_info.xml").exists()
-      and "桌面小部件样式" in dialogs
+      and "showWidgetStylePicker" in dialogs
       and "WidgetUpdater.refreshAll" in dialogs)
 
-check("小部件勾选/新建/打开与 WebDAV 联动、数据变化即时刷新",
-      "ACTION_TOGGLE" in read(UI / "TodoWidget.kt")
+check("小部件可选分类、背景透明度、截止时间/重要度/进度",
+      "KEY_WIDGET_CATEGORY" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_ALPHA" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_SHOW_DUE" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_SHOW_PRIORITY" in read(UI / "TodoWidget.kt")
+      and "KEY_WIDGET_SHOW_PROGRESS" in read(UI / "TodoWidget.kt")
+      and len(list((ROOT / "app/src/main/res/drawable").glob("widget_*_100.xml"))) >= 6)
+
+check("小部件点方框横线划过再消失，且 WebDAV 联动、数据变化即时刷新",
+      "strikeThenComplete" in read(UI / "TodoWidget.kt")
+      and "STRIKE_FLAGS" in read(UI / "TodoWidget.kt")
+      and "ACTION_TOGGLE" in read(UI / "TodoWidget.kt")
       and "advanceRepeat" in read(UI / "TodoWidget.kt")
       and "TodoSync.pollMeta" in read(UI / "TodoWidget.kt")
       and "WidgetUpdater.refreshAll" in app
       and "android.appwidget.action.APPWIDGET_UPDATE" in read(
           ROOT / "app/src/main/AndroidManifest.xml"))
+
+check("小部件显示分项（↳ 缩进、可勾选）与设置分区可折叠",
+      "isSub" in read(UI / "TodoWidget.kt")
+      and "↳ ${" in read(UI / "TodoWidget.kt")
+      and "onToggle: (() -> Unit)? = null" in dialogs
+      and all(e in dialogs for e in ("expAppearance", "expWidget", "expView", "expRemind", "expData", "expAbout")))
 
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:

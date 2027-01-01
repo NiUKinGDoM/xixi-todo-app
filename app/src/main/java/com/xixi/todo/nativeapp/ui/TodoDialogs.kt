@@ -380,6 +380,8 @@ private fun SettingSection(
     label: String,
     icon: TodoIcon,
     trailing: String = "",
+    expanded: Boolean = true,
+    onToggle: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val tint = AccentIndigo
@@ -389,10 +391,13 @@ private fun SettingSection(
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.SUB.dp))
             .flatCard(veil = 0.55f, dark = dark)
     ) {
-        // ★标题区用淡靛蓝底 + 底部分隔线，与内容区明确分层
+        // ★标题区用淡靛蓝底 + 底部分隔线，与内容区明确分层；
+        //   整行可点开/收起，右侧胶囊与云同步「配置/收起」同款，默认全收起避免设置页过长
         Row(
             Modifier.fillMaxWidth()
                 .background(tint.copy(alpha = if (dark) 0.14f else 0.07f))
+                .then(if (onToggle != null) Modifier.safeClickable(
+                    onClickLabel = "展开或收起$label", onClick = onToggle) else Modifier)
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -404,10 +409,21 @@ private fun SettingSection(
             Text(label, color = Ink, fontSize = Type.LABEL, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             if (trailing.isNotBlank()) Text(trailing, color = InkMuted, fontSize = Type.TINY, maxLines = 1)
+            if (onToggle != null) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(Radii.BUTTON.dp))
+                        .background(AccentIndigo.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) { Text(if (expanded) "收起" else "展开",
+                    color = AccentIndigo, fontSize = Type.TINY, fontWeight = FontWeight.Bold) }
+            }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp)
-            .background(InkMuted.copy(alpha = 0.14f)))
-        Column(content = content)
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().height(1.dp)
+                .background(InkMuted.copy(alpha = 0.14f)))
+            Column(content = content)
+        }
     }
 }
 
@@ -698,8 +714,14 @@ fun SettingsDialog(
             } else "已配置（改动自动上传）"
         }
     }
-    // ★云同步折叠：默认收起，弹窗一下矮一大截
+    // ★云同步折叠：默认收起，弹窗一下矮一大截；其余分区同款点标题展开/收起
     var syncExpanded by remember { mutableStateOf(false) }
+    var expAppearance by remember { mutableStateOf(false) }
+    var expWidget by remember { mutableStateOf(false) }
+    var expView by remember { mutableStateOf(false) }
+    var expRemind by remember { mutableStateOf(false) }
+    var expData by remember { mutableStateOf(false) }
+    var expAbout by remember { mutableStateOf(false) }
     // 提醒选项状态放在顶层：选项弹窗必须挂在 dialogScope 之外，
     // 否则 Popup 锚点落在设置页滚动 Column 内，会整体下移并超出屏幕
     var leadMinutes by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_REMIND_LEAD, 0)) }
@@ -707,6 +729,20 @@ fun SettingsDialog(
     var morningTime by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_MORNING_TIME, "08:00")) }
     var showLeadPicker by remember { mutableStateOf(false) }
     var showMorningPicker by remember { mutableStateOf(false) }
+    // ★桌面小部件设置：全部用本地 State 驱动，弹窗点选后文字/徽章立刻更新（不会「应用了但框没移」）
+    var widgetStyle by remember {
+        mutableStateOf(Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic").let {
+            if (it == "card") "card" else "classic"
+        })
+    }
+    var widgetCategory by remember { mutableStateOf(Prefs.getString(ctx, Prefs.KEY_WIDGET_CATEGORY, "")) }
+    var widgetAlpha by remember { mutableIntStateOf(Prefs.getInt(ctx, Prefs.KEY_WIDGET_ALPHA, 100)) }
+    var widgetShowDue by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_DUE, true)) }
+    var widgetShowPriority by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PRIORITY, true)) }
+    var widgetShowProgress by remember { mutableStateOf(Prefs.getBool(ctx, Prefs.KEY_WIDGET_SHOW_PROGRESS, true)) }
+    var showWidgetStylePicker by remember { mutableStateOf(false) }
+    var showWidgetCategoryPicker by remember { mutableStateOf(false) }
+    var showWidgetAlphaPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     dialogScope(onDismiss) {
@@ -958,7 +994,8 @@ fun SettingsDialog(
             }
             } // SettingSection 云同步
             Spacer(Modifier.height(6.dp))
-            SettingSection("外观", TodoIcon.SUN) {
+            SettingSection("外观", TodoIcon.SUN, expanded = expAppearance,
+                onToggle = { expAppearance = !expAppearance }) {
                 Text("主题", color = InkSecondary, fontSize = Type.TINY,
                     modifier = Modifier.padding(start = 12.dp, top = 8.dp))
                 Spacer(Modifier.height(4.dp))
@@ -970,24 +1007,6 @@ fun SettingsDialog(
                         val mode = listOf("system", "light", "dark")[idx]
                         themeMode = mode
                         onThemeMode(mode)
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text("桌面小部件样式", color = InkSecondary, fontSize = Type.TINY,
-                    modifier = Modifier.padding(start = 12.dp))
-                Spacer(Modifier.height(4.dp))
-                GlassSegmented(
-                    options = listOf("经典清单", "卡片玻璃", "极简一行"),
-                    selectedIndex = listOf("classic", "card", "minimal")
-                        .indexOf(Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic"))
-                        .coerceAtLeast(0),
-                    onSelect = { idx ->
-                        val labels = listOf("经典清单", "卡片玻璃", "极简一行")
-                        Prefs.setString(ctx, Prefs.KEY_WIDGET_STYLE,
-                            listOf("classic", "card", "minimal")[idx])
-                        WidgetUpdater.refreshAll(ctx)
-                        AppToast.show("小部件样式已切换：${labels[idx]}")
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 )
@@ -1033,7 +1052,45 @@ fun SettingsDialog(
                 }
             }
 
-            SettingSection("视图", TodoIcon.ALL) {
+            SettingSection("桌面小部件", TodoIcon.ALL, expanded = expWidget,
+                onToggle = { expWidget = !expWidget }) {
+                SettingAction("样式",
+                    "点开选择经典清单或卡片玻璃",
+                    TodoIcon.TODAY,
+                    badge = if (widgetStyle == "card") "卡片玻璃" else "经典清单",
+                    onClick = { showWidgetStylePicker = true })
+                SettingAction("展示分类",
+                    "只显示所选分类的待办，默认全部",
+                    TodoIcon.PIN,
+                    badge = if (widgetCategory.isBlank()) "全部" else widgetCategory,
+                    onClick = { showWidgetCategoryPicker = true })
+                SettingAction("背景透明度",
+                    "只调背景深浅，文字始终清晰",
+                    TodoIcon.SUN,
+                    badge = "$widgetAlpha%",
+                    onClick = { showWidgetAlphaPicker = true })
+                SettingSwitch("显示截止时间", "逾期 / 今天 / 明天 / 具体日期",
+                    widgetShowDue, TodoIcon.OVERDUE) {
+                    widgetShowDue = !widgetShowDue
+                    Prefs.setBool(ctx, Prefs.KEY_WIDGET_SHOW_DUE, widgetShowDue)
+                    WidgetUpdater.refreshAll(ctx)
+                }
+                SettingSwitch("显示重要度", "行尾显示高 / 中 / 低色点",
+                    widgetShowPriority, TodoIcon.CHECK) {
+                    widgetShowPriority = !widgetShowPriority
+                    Prefs.setBool(ctx, Prefs.KEY_WIDGET_SHOW_PRIORITY, widgetShowPriority)
+                    WidgetUpdater.refreshAll(ctx)
+                }
+                SettingSwitch("显示完成进度", "底部进度条与已完成数",
+                    widgetShowProgress, TodoIcon.ALL) {
+                    widgetShowProgress = !widgetShowProgress
+                    Prefs.setBool(ctx, Prefs.KEY_WIDGET_SHOW_PROGRESS, widgetShowProgress)
+                    WidgetUpdater.refreshAll(ctx)
+                }
+            }
+
+            SettingSection("视图", TodoIcon.ALL, expanded = expView,
+                onToggle = { expView = !expView }) {
                 SettingSwitch("卡片视图", "开启后切换为卡片式首页与日历视图",
                     cardViewOn, TodoIcon.TODAY) {
                     cardViewOn = !cardViewOn
@@ -1057,7 +1114,8 @@ fun SettingsDialog(
                 )
             }
 
-            SettingSection("提醒", TodoIcon.OVERDUE) {
+            SettingSection("提醒", TodoIcon.OVERDUE, expanded = expRemind,
+                onToggle = { expRemind = !expRemind }) {
                 SettingAction(
                     "通知权限",
                     if (notifState.first) notifState.second else "到点弹横幅通知，避免漏提醒",
@@ -1116,7 +1174,8 @@ fun SettingsDialog(
                 }
             }
 
-            SettingSection("数据", TodoIcon.DONE) {
+            SettingSection("数据", TodoIcon.DONE, expanded = expData,
+                onToggle = { expData = !expData }) {
                 SettingAction("导出备份", "保存全部待办为 JSON 文件", TodoIcon.ALL, onClick = onExportBackup)
                 SettingAction("导入恢复", "从备份文件恢复（覆盖前自动备份）", TodoIcon.EDIT, onClick = onImportBackup)
                 SettingAction("清除已完成", "移除所有已完成的待办", TodoIcon.DELETE,
@@ -1124,7 +1183,8 @@ fun SettingsDialog(
             }
 
             SettingSection("关于", TodoIcon.SETTINGS,
-                trailing = "v" + com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME) {
+                trailing = "v" + com.xixi.todo.nativeapp.BuildConfig.VERSION_NAME,
+                expanded = expAbout, onToggle = { expAbout = !expAbout }) {
                 SettingAction("检测更新", "检查是否有新版本", TodoIcon.OVERDUE, onClick = onCheckUpdate)
                 SettingAction("更新日志", "查看各版本改动", TodoIcon.ALL, onClick = onChangelog)
             }
@@ -1162,6 +1222,55 @@ fun SettingsDialog(
                 onReminderChanged()
             }
         )
+    }
+    if (showWidgetStylePicker) {
+        val styleValues = listOf("classic", "card")
+        GlassOptionPicker(
+            title = "桌面小部件样式",
+            options = listOf("经典清单", "卡片玻璃"),
+            selectedIndex = styleValues.indexOf(widgetStyle).coerceAtLeast(0),
+            onDismiss = { showWidgetStylePicker = false },
+            onSelect = { idx ->
+                widgetStyle = styleValues[idx]
+                Prefs.setString(ctx, Prefs.KEY_WIDGET_STYLE, widgetStyle)
+                WidgetUpdater.refreshAll(ctx)
+                AppToast.show("小部件样式：${if (widgetStyle == "card") "卡片玻璃" else "经典清单"}")
+            }
+        )
+    }
+    if (showWidgetAlphaPicker) {
+        val alphaOptions = listOf(20, 40, 60, 80, 100)
+        GlassOptionPicker(
+            title = "小部件背景透明度",
+            options = alphaOptions.map { "$it%" },
+            selectedIndex = alphaOptions.indexOf(widgetAlpha).coerceAtLeast(0),
+            onDismiss = { showWidgetAlphaPicker = false },
+            onSelect = { idx ->
+                widgetAlpha = alphaOptions[idx]
+                Prefs.setInt(ctx, Prefs.KEY_WIDGET_ALPHA, widgetAlpha)
+                WidgetUpdater.refreshAll(ctx)
+            }
+        )
+    }
+    if (showWidgetCategoryPicker) {
+        GlassOverlay(onDismiss = { showWidgetCategoryPicker = false }, maxWidthFraction = 0.9f) {
+            Column {
+                DialogTitle("小部件展示分类")
+                Spacer(Modifier.height(10.dp))
+                CategoryChips(
+                    selected = if (widgetCategory.isBlank()) "全部" else widgetCategory,
+                    categories = listOf(CategoryDef("全部", "#4F46E5")) + categories
+                ) { label ->
+                    val next = if (label == "全部") "" else label
+                    widgetCategory = next
+                    Prefs.setString(ctx, Prefs.KEY_WIDGET_CATEGORY, next)
+                    WidgetUpdater.refreshAll(ctx)
+                    AppToast.show("小部件分类：${if (next.isBlank()) "全部" else next}")
+                    showWidgetCategoryPicker = false
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 }
 
