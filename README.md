@@ -3,8 +3,8 @@
 Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库，与电脑版分别发版。
 
 - 电脑版仓库：[NiUKinGDoM/xixi-todo-desktop](https://github.com/NiUKinGDoM/xixi-todo-desktop)
-- 当前版本：**v1.0.6.10**（versionCode 76）
-- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=76 → `1.0.6.10`）
+- 当前版本：**v1.0.7.0**（versionCode 77）
+- 四段式版本号：`1.{(vc / 121) % 11}.{(vc / 11) % 11}.{vc % 11}`，由 `app/build.gradle.kts` 的 `vc` 推导（vc=77 → `1.0.7.0`）
 
 ## 下载与安装
 
@@ -35,9 +35,10 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 | Liquid 玻璃 | 底栏灵动胶囊、真折射（AGSL RuntimeShader）、手绘图标、深浅色模式；添加钮与底栏并排同高，按拇指习惯自动左右换边或手动锁定 |
 | 手势 | 行内左滑删除 / 右滑完成 / 长按拖拽排序；长按多选批量删除与完成；已去掉左右滑切页避免误触 |
 | 震动反馈 | 点击 / 切页 / 长按 / 完成待办都有轻震；设置里可关 |
-| 快捷入口 | 桌面长按新建待办、月历公历与农历节日 |
+| 快捷入口 | 桌面小部件（经典清单默认 / 卡片玻璃 / 极简一行，设置里切换）、桌面长按新建待办、月历公历与农历节日 |
+| 桌面小部件 | 点方框直接勾选完成（重复任务推进、大项联动分项）、点条目打开 App 定位该条、点「＋」新建；直读双端共用 `todos.json`，数据变化即时刷新并联动 WebDAV |
 | 数据备份 | 导出 JSON 到文件 / 从文件恢复，覆盖前自动备份 |
-| WebDAV 云同步 | 坚果云等标准 WebDAV，手动上传/下载 + 自动同步（谁新用谁），待办与分类各自独立时间戳 |
+| WebDAV 云同步 | 坚果云等标准 WebDAV，手动上传/下载 + 自动同步（谁新用谁），20 秒轻量轮询只拉 meta、双端同时修改暂停覆盖并弹窗确认，严格 TLS 校验 |
 | 应用内更新 | 启动自动检查、多节点串行、断点续传、签名校验、自动拉起安装器 |
 | 更新日志 | 内置从第一版起的完整说明，折叠展示，不依赖网络 |
 
@@ -114,7 +115,7 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ├── data/
 │   ├── TodoStore.kt             # 待办持久化（与桌面版同格式，parentId 分项互通）
 │   ├── Categories.kt            # 分类定义与预设色板
-│   ├── TodoSync.kt              # WebDAV 同步（待办 + 分类独立时间戳）
+│   ├── TodoSync.kt              # WebDAV 同步（待办 + 分类独立时间戳、轻量轮询、冲突基准）
 │   ├── ReminderScheduler.kt     # 提醒排程 + 通知 + 晨报
 │   ├── QuickInput.kt            # 快速语法 #分类
 │   ├── Festivals.kt             # 月历公历/农历节日
@@ -124,6 +125,7 @@ app/src/main/java/com/xixi/todo/nativeapp/
 │   └── Net.kt                   # 网络可用性
 └── ui/
     ├── TodoApp.kt                # 主界面、删除/完成收口、更新流程
+    ├── TodoWidget.kt             # 桌面小部件（三套样式、勾选/新建/跳转、WebDAV 联动）
     ├── TodoScreens.kt            # 普通列表、SwipeActionBox 手势、勾选框
     ├── CardView.kt               # 卡片视图（星标/计划周月年/已完成）
     ├── TodoChrome.kt             # 顶栏与进度
@@ -141,6 +143,12 @@ app/src/main/java/com/xixi/todo/nativeapp/
 ```
 
 ## 更新日志
+
+### v1.0.7.0
+- **新增**：桌面小部件三套样式 —— 经典清单（默认）、卡片玻璃、极简一行；设置 → 外观可随时切换并即时刷新桌面
+- **新增**：小部件点方框直接勾选完成（重复任务推进、大项联动分项）、点条目打开 App 定位该条、点「＋」快速新建
+- **新增**：小部件直读双端共用的 `todos.json`，与 WebDAV 同步联动，待办变化即时刷新
+- **优化**：WebDAV 对齐电脑版节奏 —— 20 秒轻量轮询只拉 meta、双端同时修改暂停覆盖并弹窗确认、严格 TLS 与统一同步基准
 
 ### v1.0.6.10
 - **新增**：粒子消散沿用原 FadeOutParticle 运动，改为半透明语义色并区分方向：删除红粒子从右往左、完成绿粒子从左往右

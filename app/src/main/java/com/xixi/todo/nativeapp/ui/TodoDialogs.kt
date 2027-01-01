@@ -811,8 +811,7 @@ fun SettingsDialog(
                                                     val now = System.currentTimeMillis()
                                                     val r = TodoSync.upload(ctx, TodoStore.serialize(local), now)
                                                     if (r.first) {
-                                                        TodoStore.writeMeta(ctx, now)
-                                                        TodoStore.markPushed(ctx, now)
+                                                        TodoSync.markSynced(ctx, now)
                                                     }
                                                     Pair(r.first, r.second)
                                                 }
@@ -832,8 +831,7 @@ fun SettingsDialog(
                                                     val saved = TodoStore.save(ctx, list)
                                                     val ts = if (remoteTs > 0L) remoteTs else System.currentTimeMillis()
                                                     if (saved) {
-                                                        TodoStore.writeMeta(ctx, ts)
-                                                        TodoStore.markPushed(ctx, ts)
+                                                        TodoSync.markSynced(ctx, ts)
                                                     }
                                                     Triple(list, ts, backup.isNotBlank())
                                                 }
@@ -893,8 +891,7 @@ fun SettingsDialog(
                             }
                             // 上传成功才写本地 meta（对齐桌面 _do_push）
                             if (r.first) withContext(Dispatchers.IO) {
-                                TodoStore.writeMeta(ctx, now)
-                                TodoStore.markPushed(ctx, now)
+                                TodoSync.markSynced(ctx, now)
                             }
                             withContext(Dispatchers.Main) { onCategoriesSynced() }
                             syncFailed = !r.first
@@ -942,8 +939,7 @@ fun SettingsDialog(
                                 val saved = TodoStore.save(ctx, list)
                                 val ts = if (pull.updatedAt > 0L) pull.updatedAt else System.currentTimeMillis()
                                 if (saved) {
-                                    TodoStore.writeMeta(ctx, ts)
-                                    TodoStore.markPushed(ctx, ts)
+                                    TodoSync.markSynced(ctx, ts)
                                 }
                                 Triple(list, ts,
                                     if (!saved) "写入本地失败"
@@ -974,6 +970,24 @@ fun SettingsDialog(
                         val mode = listOf("system", "light", "dark")[idx]
                         themeMode = mode
                         onThemeMode(mode)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("桌面小部件样式", color = InkSecondary, fontSize = Type.TINY,
+                    modifier = Modifier.padding(start = 12.dp))
+                Spacer(Modifier.height(4.dp))
+                GlassSegmented(
+                    options = listOf("经典清单", "卡片玻璃", "极简一行"),
+                    selectedIndex = listOf("classic", "card", "minimal")
+                        .indexOf(Prefs.getString(ctx, Prefs.KEY_WIDGET_STYLE, "classic"))
+                        .coerceAtLeast(0),
+                    onSelect = { idx ->
+                        val labels = listOf("经典清单", "卡片玻璃", "极简一行")
+                        Prefs.setString(ctx, Prefs.KEY_WIDGET_STYLE,
+                            listOf("classic", "card", "minimal")[idx])
+                        WidgetUpdater.refreshAll(ctx)
+                        AppToast.show("小部件样式已切换：${labels[idx]}")
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 )

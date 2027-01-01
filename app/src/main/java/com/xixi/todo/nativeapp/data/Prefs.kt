@@ -42,6 +42,8 @@ object Prefs {
     const val KEY_ADD_AUTO_SIDE = "add_auto_side"          // 自动变化位置开关（默认开）
     const val KEY_ADD_LOCK_LEFT = "add_lock_left"          // 锁定侧：false=右侧 / true=左侧
     const val KEY_ADD_SIDE_AUTO = "add_side_auto"          // 自动判定记住的左右："right" | "left"
+    // ★2027-01-01 桌面小部件样式："classic"（经典清单，默认）| "card"（卡片玻璃）| "minimal"（极简一行）
+    const val KEY_WIDGET_STYLE = "widget_style"
 
     // ★2026-11-05 同步状态（对齐 web 的 showSyncStatusModal）：
     //   上次同步时间 / 结果 / 做了什么。写这三条是为了让「同步状态」弹窗有内容可显示 ——

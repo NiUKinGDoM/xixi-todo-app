@@ -136,6 +136,7 @@ fun TodoApp(
     var multiSelect by remember { mutableStateOf(false) }        // 多选模式
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showUpdate by remember { mutableStateOf<com.xixi.todo.nativeapp.data.UpdateChecker.Release?>(null) }
+    var showSyncConflict by remember { mutableStateOf(false) }   // 双端同时修改，等待用户选择
     // ★照徒步小记：下载状态用应用级 StateFlow，关弹窗/切页面仍在跑
     val dlState by com.xixi.todo.nativeapp.data.ApkDownloader.state.collectAsState()
     val updatePercent = when (val st = dlState) {
@@ -205,6 +206,8 @@ fun TodoApp(
             showAdd = true
         }
     }
+    // 主题深浅切换后小部件跟着换肤
+    LaunchedEffect(isDark) { WidgetUpdater.refreshAll(ctx) }
     val scope = rememberCoroutineScope()
     val vanish = rememberVanishCoordinator(ctx, scope) { vanishOn }
 
@@ -224,6 +227,27 @@ fun TodoApp(
             selectedIds = selectedIds.intersect(freshIds)
             categories = Categories.load(ctx)
         }
+    }
+
+    // 从桌面小部件点条目进来：回读最新数据并打开该条详情
+    LaunchedEffect(ShortcutRoute.openTodoRequests) {
+        if (ShortcutRoute.openTodoRequests > 0) {
+            val id = ShortcutRoute.openTodoId
+            ShortcutRoute.openTodoId = ""
+            showSettings = false
+            showAdd = false
+            showCategoryManager = false
+            refreshData()
+            if (id.isNotBlank()) {
+                val found = withContext(Dispatchers.IO) { TodoStore.load(ctx) }
+                    .firstOrNull { it.id == id }
+                if (found != null) detailTodo = found
+            }
+        }
+    }
+    // 小部件在 App 进程外勾选/同步了数据：MainActivity.onResume 检测到后自增，这里回读磁盘
+    LaunchedEffect(ShortcutRoute.externalRefreshRequests) {
+        if (ShortcutRoute.externalRefreshRequests > 0) refreshData()
     }
 
     fun scrollToTop(immediate: Boolean = false) {
@@ -326,6 +350,8 @@ fun TodoApp(
                 // 数据变了就重排提醒：新加到点的、改时间的、勾完成取消的都在这里生效
                 com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, snapshot)
             }
+            // 桌面小部件即时刷新（与本地文件同一份真源）
+            WidgetUpdater.refreshAll(ctx)
 
             val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
             if (cfg.ready) {
@@ -343,11 +369,13 @@ fun TodoApp(
                     if (r.first) {
                         withContext(Dispatchers.IO) {
                             if (TodoStore.readMeta(ctx) == metaBefore) {
-                                TodoStore.writeMeta(ctx, now)
+                                // 仅当期间没有新改动时更新同步基准，避免误判冲突
+                                TodoSync.markSynced(ctx, now)
+                            } else {
+                                // pushedAt 记本次推送时刻：即使期间有新改动，这次推送确实完成了，
+                                // 新改动会由下一次 persist 的 pushJob / 退出 flush 负责。
+                                TodoStore.markPushed(ctx, now)
                             }
-                            // pushedAt 记本次推送时刻：即使期间有新改动，这次推送确实完成了，
-                            // 新改动会由下一次 persist 的 pushJob / 退出 flush 负责。
-                            TodoStore.markPushed(ctx, now)
                         }
                     } else {
                         AppToast.show("云同步失败：${r.second}")
@@ -575,10 +603,7 @@ fun TodoApp(
                             val local = TodoStore.load(ctx)
                             val now = System.currentTimeMillis()
                             val r = TodoSync.upload(ctx, TodoStore.serialize(local), now)
-                            if (r.first) {
-                                TodoStore.writeMeta(ctx, now)
-                                TodoStore.markPushed(ctx, now)
-                            }
+                            if (r.first) TodoSync.markSynced(ctx, now)
                             withContext(Dispatchers.Main) {
                                 todos.clear(); todos.addAll(local)
                                 AppToast.show(if (r.first) "本地更新，已推到云端" else "反推失败：${r.second}")
@@ -591,8 +616,8 @@ fun TodoApp(
                             if (saved) {
                                 val syncedAt = if (remote.updatedAt > 0L) remote.updatedAt
                                                else System.currentTimeMillis()
-                                TodoStore.writeMeta(ctx, syncedAt)
-                                TodoStore.markPushed(ctx, syncedAt)
+                                TodoSync.markSynced(ctx, syncedAt)
+                                WidgetUpdater.refreshAll(ctx)
                             }
                             withContext(Dispatchers.Main) {
                                 if (saved) todos.clear(); todos.addAll(parsed)
@@ -615,40 +640,45 @@ fun TodoApp(
         }
     }
 
-    // ★2026-12-11 周期静默拉取（对齐桌面端 20 秒轮询；用户："电脑上完成待办，手机要重启才同步"）。
-    //   手机端原来只有启动时拉一次，桌面改了手机开着永远不知道。
-    //   每 15 秒看一眼云端，只在「云端比本地新」且「本地没有未推改动」时静默覆盖 ——
-    //   不反推（反推交给 persist 的 pushJob / 退出 flush），不弹 Toast 打扰。
-    //   有正在进行的 push（pushJob?.isActive）或有输入焦点时不打断。
+    // ★2027-01-01 对齐电脑版 v1.9.5 同步节奏：20 秒轻量轮询只拉两个 meta，
+    //   时间戳无变化就不下载整份待办/分类；双端同时修改时暂停覆盖并弹窗让用户选保留哪边。
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(15000)   // 让启动同步先跑完
+        kotlinx.coroutines.delay(20000)   // 让启动同步先跑完
         while (true) {
-            kotlinx.coroutines.delay(15000)
+            kotlinx.coroutines.delay(20000)
             try {
                 val cfg = withContext(Dispatchers.IO) { TodoSync.load(ctx) }
                 if (!cfg.ready) continue
                 if (pushJob?.isActive == true) continue
-                // 正在添加/编辑/改分类时不覆盖内存：弹窗用自己的状态，覆盖后保存会静默丢改动
-                if (editing != null || showAdd || showCategoryManager) continue
-                val catRes = withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
-                if (catRes.third) withContext(Dispatchers.Main) { categories = Categories.load(ctx) }
+                // 正在添加/编辑/改分类或已有冲突弹窗时不打断
+                if (editing != null || showAdd || showCategoryManager || showSyncConflict) continue
+                val (remoteTodosTs, remoteCatTs) = withContext(Dispatchers.IO) { TodoSync.pollMeta(ctx) }
+                if (remoteTodosTs < 0L || remoteCatTs < 0L) continue
+                val localTs = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
+                val localCatTs = withContext(Dispatchers.IO) { Categories.readMeta(ctx) }
+                if (remoteCatTs != localCatTs) {
+                    val catRes = withContext(Dispatchers.IO) { TodoSync.syncCategoriesOnce(ctx) }
+                    if (catRes.third) withContext(Dispatchers.Main) { categories = Categories.load(ctx) }
+                }
+                if (remoteTodosTs <= 0L || remoteTodosTs <= localTs) continue
+                val pushedAt = withContext(Dispatchers.IO) { TodoStore.readPushedAt(ctx) }
+                if (localTs > pushedAt) continue
+                // 云端更新且本地自上次同步后也改过 → 双端冲突，暂停自动覆盖
+                if (withContext(Dispatchers.IO) { TodoSync.hasConflict(ctx, remoteTodosTs) }) {
+                    withContext(Dispatchers.Main) { showSyncConflict = true }
+                    continue
+                }
                 val pull = withContext(Dispatchers.IO) { TodoSync.download(ctx) }
                 val remote = pull.first ?: continue
-                if (remote.updatedAt <= 0L) continue
-                val localTs = withContext(Dispatchers.IO) { TodoStore.readMeta(ctx) }
-                val pushedAt = withContext(Dispatchers.IO) { TodoStore.readPushedAt(ctx) }
-                // 云端没更新 → 跳过；本地有未推改动（updatedAt>pushedAt）→ 跳过，别覆盖用户刚改的
-                if (remote.updatedAt <= localTs) continue
-                if (localTs > pushedAt) continue
                 val parsed = withContext(Dispatchers.IO) { TodoStore.parse(remote.content) }
                     ?: continue
                 val applied = withContext(Dispatchers.IO) {
                     val backup = TodoStore.backupBeforeOverwrite(ctx)
                     val saved = TodoStore.save(ctx, parsed)
                     if (saved) {
-                        TodoStore.writeMeta(ctx, remote.updatedAt)
-                        TodoStore.markPushed(ctx, remote.updatedAt)
+                        TodoSync.markSynced(ctx, remote.updatedAt)
                         com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, parsed)
+                        WidgetUpdater.refreshAll(ctx)
                     }
                     Pair(saved, backup.isNotBlank())
                 }
@@ -1013,6 +1043,57 @@ fun TodoApp(
         }
     }
 
+    // 双端同时修改：暂停自动覆盖，点空白/返回只关闭，不偷偷选任何一边
+    if (showSyncConflict) {
+        GlassOverlay(onDismiss = { showSyncConflict = false }) {
+            Column {
+                Text("同步冲突", color = com.xixi.todo.nativeapp.ui.theme.Ink,
+                    fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("手机和电脑同时修改了待办，已暂停自动覆盖，两边数据都还在。请选择保留哪一边：",
+                    color = InkSecondary, fontSize = 13.sp)
+                Spacer(Modifier.height(14.dp))
+                GlassButton("保留手机并上传", onClick = {
+                    showSyncConflict = false
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) {
+                            val local = TodoStore.load(ctx)
+                            val now = System.currentTimeMillis()
+                            val up = TodoSync.upload(ctx, TodoStore.serialize(local), now)
+                            if (up.first) TodoSync.markSynced(ctx, now)
+                            up
+                        }
+                        AppToast.show(if (r.first) "已保留手机并上传" else "上传失败：${r.second}")
+                    }
+                }, modifier = Modifier.fillMaxWidth(), primary = true)
+                Spacer(Modifier.height(8.dp))
+                GlassButton("用云端覆盖手机", onClick = {
+                    showSyncConflict = false
+                    scope.launch {
+                        val parsed = withContext(Dispatchers.IO) {
+                            val down = TodoSync.download(ctx)
+                            val list = down.first?.let { TodoStore.parse(it.content) }
+                                ?: return@withContext null
+                            TodoStore.backupBeforeOverwrite(ctx)
+                            if (TodoStore.save(ctx, list)) {
+                                TodoSync.markSynced(ctx, down.first!!.updatedAt)
+                                com.xixi.todo.nativeapp.data.ReminderScheduler.reschedule(ctx, list)
+                            }
+                            list
+                        }
+                        if (parsed != null) {
+                            todos.clear(); todos.addAll(parsed)
+                            AppToast.show("已采用云端版本")
+                        } else AppToast.show("拉取云端失败")
+                    }
+                }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                GlassButton("稍后处理", onClick = { showSyncConflict = false },
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+
     if (showGuide) {
         FirstRunGuideDialog(onDismiss = { showGuide = false })
     }
@@ -1340,7 +1421,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTodoBackground(
     spot(if (dark) Color(0xFF0F766E).copy(0.22f) else Color(0xFF2DD4BF).copy(0.08f), d3, 0.32f * w, -0.20f * h)
 }
 
-/** ★桌面长按 App 图标「新建待办」快捷方式：MainActivity 收到 action 后自增，TodoApp 监听打开添加弹窗 */
+/** ★桌面长按 App 图标「新建待办」快捷方式与桌面小部件跳转：MainActivity 收到后自增，TodoApp 监听 */
 object ShortcutRoute {
     var newTodoRequests by mutableStateOf(0)
+    var openTodoRequests by mutableStateOf(0)
+    var openTodoId = ""
+    var externalRefreshRequests by mutableStateOf(0)
 }

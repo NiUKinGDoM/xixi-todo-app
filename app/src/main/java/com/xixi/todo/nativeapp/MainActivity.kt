@@ -19,6 +19,7 @@ import com.xixi.todo.nativeapp.ui.theme.XiXiTheme
 
 class MainActivity : ComponentActivity() {
     private var themeMode by mutableStateOf("system")
+    private var lastWidgetEdits = com.xixi.todo.nativeapp.ui.WidgetRoute.externalEdits.get()
 
     // Android 13+ 通知权限：首次进应用弹一次，用户拒绝也不反复打扰
     private val notifPermission = registerForActivityResult(
@@ -126,6 +127,8 @@ class MainActivity : ComponentActivity() {
         }
         themeMode = ThemePrefs.load(this)
         handleShortcutIntent(intent)
+        // 启动/换肤后刷新一次桌面小部件
+        com.xixi.todo.nativeapp.ui.WidgetUpdater.refreshAll(this)
         setContent {
             val systemDark = isSystemInDarkTheme()
             val dark = ThemePrefs.resolve(themeMode, systemDark)
@@ -154,13 +157,27 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val saved = ThemePrefs.load(this)
         if (saved != themeMode) themeMode = saved
+        // 小部件在后台改过数据 → 通知主界面回读磁盘
+        val nowEdits = com.xixi.todo.nativeapp.ui.WidgetRoute.externalEdits.get()
+        if (nowEdits != lastWidgetEdits) {
+            lastWidgetEdits = nowEdits
+            com.xixi.todo.nativeapp.ui.ShortcutRoute.externalRefreshRequests++
+        }
+        com.xixi.todo.nativeapp.ui.WidgetUpdater.refreshAll(this)
     }
 
-    /** 桌面长按快捷方式「新建待办」：冷启动与复用实例（singleTop）都从这里进 */
+    /** 桌面长按快捷方式「新建待办」与小部件跳转：冷启动与复用实例（singleTop）都从这里进 */
     private fun handleShortcutIntent(intent: Intent?) {
         if (intent?.action == "com.xixi.todo.nativeapp.action.NEW_TODO") {
             com.xixi.todo.nativeapp.ui.ShortcutRoute.newTodoRequests++
             // 清掉 action，避免切回前台再次触发
+            intent.action = null
+        } else if (intent?.action == "com.xixi.todo.nativeapp.widget.OPEN") {
+            val id = intent.getStringExtra("todo_id") ?: ""
+            if (id.isNotBlank()) {
+                com.xixi.todo.nativeapp.ui.ShortcutRoute.openTodoId = id
+                com.xixi.todo.nativeapp.ui.ShortcutRoute.openTodoRequests++
+            }
             intent.action = null
         }
     }

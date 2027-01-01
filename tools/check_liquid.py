@@ -287,6 +287,23 @@ check("沿用 FadeOutParticle 原运动，删除红/完成绿半透明着色，�
       and "leftToRight" in read(UI / "TintedFadeOutParticle.kt")
       and "Modifier.size(20.dp).clip(RoundedCornerShape(5.dp))" in read(UI / "CardView.kt"))
 
+check("桌面小部件三套样式（默认经典清单）与设置里可切换",
+      "class TodoWidgetProvider" in read(UI / "TodoWidget.kt")
+      and 'Prefs.KEY_WIDGET_STYLE, "classic"' in read(UI / "TodoWidget.kt")
+      and all((ROOT / "app/src/main/res/layout" / n).exists()
+              for n in ("widget_classic.xml", "widget_card.xml", "widget_minimal.xml"))
+      and (ROOT / "app/src/main/res/xml/todo_widget_info.xml").exists()
+      and "桌面小部件样式" in dialogs
+      and "WidgetUpdater.refreshAll" in dialogs)
+
+check("小部件勾选/新建/打开与 WebDAV 联动、数据变化即时刷新",
+      "ACTION_TOGGLE" in read(UI / "TodoWidget.kt")
+      and "advanceRepeat" in read(UI / "TodoWidget.kt")
+      and "TodoSync.pollMeta" in read(UI / "TodoWidget.kt")
+      and "WidgetUpdater.refreshAll" in app
+      and "android.appwidget.action.APPWIDGET_UPDATE" in read(
+          ROOT / "app/src/main/AndroidManifest.xml"))
+
 bad = [r for r in results if not r[1]]
 for name, ok, detail in results:
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))

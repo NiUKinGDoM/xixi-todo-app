@@ -11,6 +11,13 @@ data class VersionNote(
 
 object Changelog {
     val versions = listOf(
+        VersionNote("v1.0.7.0", "2027-01-01",
+            added = listOf(
+                "新增桌面小部件：经典清单（默认）、卡片玻璃、极简一行三套样式，设置 → 外观可随时切换",
+                "小部件点方框直接勾选完成（重复任务推进、大项联动分项）、点条目打开 App 定位该条、点「＋」快速新建",
+                "小部件直读双端共用的 todos.json，与 WebDAV 同步联动，数据变化即时刷新"),
+            optimized = listOf(
+                "WebDAV 对齐电脑版节奏：20 秒轻量轮询只拉 meta、双端同时修改暂停覆盖并弹窗确认、严格 TLS 与统一同步基准")),
         VersionNote("v1.0.6.10", "2026-12-30",
             added = listOf(
                 "粒子消散沿用原 FadeOutParticle 运动，改为半透明语义色并区分方向：删除红粒子从右往左、完成绿粒子从左往右"),

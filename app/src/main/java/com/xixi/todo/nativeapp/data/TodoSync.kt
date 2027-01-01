@@ -165,6 +165,59 @@ object TodoSync {
                else false to "数据已传但时间戳写入失败：${mr.second}，请重试（否则另一端可能覆盖新数据）"
     }
 
+    /**
+     * 轻量轮询：只拉两个 meta 文件的时间戳，无变化就不下载整份待办/分类。
+     * 与电脑版 webdav_sync.poll_meta 同一节奏（20 秒一次）。
+     */
+    fun pollMeta(ctx: Context): Pair<Long, Long> {
+        val c = load(ctx)
+        if (!c.ready) return 0L to 0L
+        fun stamp(name: String): Long = try {
+            JSONObject(getFile(c, name)).optLong("updatedAt", 0L)
+        } catch (e: NotFound) {
+            0L
+        } catch (e: Exception) {
+            -1L
+        }
+        return stamp(META) to stamp(CAT_META)
+    }
+
+    /** 本地数据内容哈希，用于识别「上次同步后本地是否又被改过」。 */
+    fun contentHash(ctx: Context): String = try {
+        val bytes = TodoStore.serialize(TodoStore.load(ctx)).toByteArray(Charsets.UTF_8)
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.digest(bytes).joinToString("") { "%02x".format(it) }
+    } catch (t: Throwable) {
+        ""
+    }
+
+    /** 上次成功同步时的本地基准（时间戳 + 内容哈希），仅存本地，不上传。 */
+    fun readSyncBase(ctx: Context): Pair<Long, String> {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return sp.getLong("base_ts", 0L) to (sp.getString("base_hash", "") ?: "")
+    }
+
+    fun writeSyncBase(ctx: Context, ts: Long, hash: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong("base_ts", ts).putString("base_hash", hash).apply()
+    }
+
+    /** 同步成功后统一落盘 meta / pushedAt / 基准，避免各处漏写导致误判冲突。 */
+    fun markSynced(ctx: Context, ts: Long) {
+        TodoStore.writeMeta(ctx, ts)
+        TodoStore.markPushed(ctx, ts)
+        writeSyncBase(ctx, ts, contentHash(ctx))
+    }
+
+    /** 云端更新且本地自上次同步后也改过 → 双端同时修改，暂停自动覆盖。 */
+    fun hasConflict(ctx: Context, remoteTs: Long): Boolean {
+        if (remoteTs <= 0L) return false
+        val localTs = TodoStore.readMeta(ctx)
+        if (localTs <= 0L || remoteTs <= localTs) return false
+        val (_, baseHash) = readSyncBase(ctx)
+        return baseHash.isNotBlank() && contentHash(ctx) != baseHash
+    }
+
     /** 下载数据 + 时间戳。云端没 meta 时 updatedAt=0（按旧规则处理）。 */
     fun download(ctx: Context): Pair<Pull?, String> {
         val c = load(ctx)

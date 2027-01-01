@@ -24,6 +24,20 @@
             android:name=".data.ReminderReceiver"
             android:exported="false" />
 
+        <!-- ★2027-01-01 桌面小部件：经典清单 / 卡片玻璃 / 极简一行，点方框直接勾选 -->
+        <receiver
+            android:name=".ui.TodoWidgetProvider"
+            android:label="@string/app_name"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.xixi.todo.nativeapp.widget.TOGGLE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/todo_widget_info" />
+        </receiver>
+
         <receiver
             android:name=".data.BootReceiver"
             android:exported="false">
