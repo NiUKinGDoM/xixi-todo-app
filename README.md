@@ -52,9 +52,10 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 | 账号 / 应用密码 | 同上（密码不是登录密码） | 同上 |
 | 云端文件 | `xixi-todo/todos.json` + `todos.meta.json`；分类定义 `xixi-todo/categories.json` + `categories.meta.json` | 同一份（各自独立时间戳） |
 
-- 一边改动自动上传（防抖 2 秒），另一边拉取即可看到
+- 一边改动自动上传（防抖 2 秒），另一边按 **20 秒轻量轮询**只拉 `todos.meta.json` / `categories.meta.json`，时间戳没变不下整表，与电脑版节奏一致
+- 双端同时修改时暂停自动覆盖，弹玻璃确认让你选「保留手机并上传 / 用云端覆盖手机 / 稍后处理」；同步成功后统一写 `sync.base.json` 同款基准
 - **从云端下载＝用云端覆盖本地**、**上传到云端＝用本地覆盖云端**、自动同步＝谁新用谁
-- 覆盖前自动备份；本地时间戳丢失时保护本地数据不被空云端冲掉
+- 覆盖前自动备份；本地时间戳丢失时保护本地数据不被空云端冲掉；OkHttp 严格校验证书链与域名
 - 坚果云地址：`https://dav.jianguoyun.com/dav`，账号填邮箱、密码填「应用密码」
 
 本地数据：`/data/data/com.xixi.todo.nativeapp/files/todos.json`（无需 root，设置里可导出）。
@@ -62,7 +63,7 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 ## 更新机制
 
 1. **检查**：每次启动延迟 1.5 秒自动查；设置 →「检测更新」也能手动查。离线不查、不报错。
-2. **节点**：按 ghfast.top → gh-proxy.com → raw.githubusercontent.com → jsDelivr 三节点串行读
+2. **节点**：按 ghfast.top → gh-proxy.com → raw.githubusercontent.com → jsDelivr 多节点串行读
    `version-android.json`（带小时级时间戳绕缓存）；返回旧版本（缓存脏）会跳过，
    不拿它判断「已是最新」；全失败才回退 GitHub API 发布列表。
 3. **下载**：gh-proxy → gh.xmly → 官方直链串行；断点续传（`.part` + Range），
@@ -78,30 +79,31 @@ Kotlin + Compose **原生** Android 应用，不是网页套壳。独立仓库�
 **Gradle 9.6.0** + **AGP 9.5.3**（AGP 9 起 Kotlin 内置，不再单独 apply `kotlin-android`）：
 本机（2026-12-18 换机后）工具链放在 `D:/AndroidDev/`：
 
-- JDK 21.0.12：`D:/AndroidDev/jdk-21.0.12+8`
+- JDK 21：`D:/AndroidDev/jdk-21`
 - Gradle 9.6.0：`D:/AndroidDev/gradle-9.6.0`
 - Android SDK：`D:/AndroidDev/sdk`（`local.properties` 已指向这里，含 platform 37.2 + build-tools 37.0.0）
 
-构建前先 `export JAVA_HOME='D:\AndroidDev\jdk-21.0.12+8'`，否则 Gradle 找不到 java。
+构建前先 `export JAVA_HOME='D:\AndroidDev\jdk-21'`，否则 Gradle 找不到 java。
 
 依赖仓库含 JitPack（`settings.gradle.kts`）：粒子消散用
 `com.github.hoomanmmd.FadeOutParticle:core:2.0.6` 与 `:compose:2.0.6`（显式引入 core，因 compose 对 core 是 runtime scope）；
-与 Miuix / backdrop 无冲突，minSdk 27 已按既有做法在 Manifest 里 `tools:overrideLibrary`。
+与 Miuix / backdrop 无冲突，minSdk 24 已按既有做法在 Manifest 里 `tools:overrideLibrary` 低版本降级。
 
 ```bash
-"/d/AndroidDev/gradle-9.6.0/bin/gradle.bat" assembleDebug
+"/d/AndroidDev/gradle-9.6.0/bin/gradle.bat" assembleDebug     # 调试包
+"/d/AndroidDev/gradle-9.6.0/bin/gradle.bat" assembleRelease   # 正式发布包（R8 压缩 + 正式签名）
 ```
 
-产物：`app/build/outputs/apk/debug/app-debug.apk`。
+产物：`app/build/outputs/apk/debug/app-debug.apk` 或 `app/build/outputs/apk/release/app-release.apk`。
 
-Debug 包用固定 debug 签名，签名指纹锚在
+正式发布包用 `xixi-todo-release.jks` 签名，证书 SHA-256 指纹锚在
 `app/src/main/java/com/xixi/todo/nativeapp/data/IntegrityPin.kt`。
 **换签名密钥必须同步改这个文件**，否则应用内更新会拒绝安装（故意的）。
 
 ## 测试
 
 ```bash
-python tools/check_liquid.py   # Liquid 玻璃与粒子消散静态检查（82 项）
+python tools/check_liquid.py   # Liquid 玻璃、粒子消散与桌面小部件静态检查（84 项）
 python tools/audit_bugs.py     # 历史 bug 回归巡检（37 项）
 ```
 
@@ -140,6 +142,10 @@ app/src/main/java/com/xixi/todo/nativeapp/
     ├── SafeTap.kt                # 点击兜底与震动统一入口
     ├── Changelog.kt              # 内置完整更新日志
     └── liquid/                   # Liquid Glass / Miuix 底栏实现
+app/src/main/res/
+├── layout/widget_classic.xml / widget_card.xml / widget_minimal.xml  # 小部件三套样式
+├── xml/todo_widget_info.xml      # 桌面小部件配置（4×4，最小 180dp）
+└── drawable/widget_*.xml         # 小部件圆角底、方框、优先级点、进度条
 ```
 
 ## 更新日志
@@ -148,6 +154,7 @@ app/src/main/java/com/xixi/todo/nativeapp/
 - **新增**：桌面小部件三套样式 —— 经典清单（默认）、卡片玻璃、极简一行；设置 → 外观可随时切换并即时刷新桌面
 - **新增**：小部件点方框直接勾选完成（重复任务推进、大项联动分项）、点条目打开 App 定位该条、点「＋」快速新建
 - **新增**：小部件直读双端共用的 `todos.json`，与 WebDAV 同步联动，待办变化即时刷新
+- **修复**：部分启动器按 4×2 分配小部件时裁掉底部行（最小高度提到 180dp）；从设置页残留状态点小部件条目时详情弹窗被设置浮层遮挡
 - **优化**：WebDAV 对齐电脑版节奏 —— 20 秒轻量轮询只拉 meta、双端同时修改暂停覆盖并弹窗确认、严格 TLS 与统一同步基准
 
 ### v1.0.6.10
